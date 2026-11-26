@@ -88,7 +88,4 @@ jobs:
           SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
         with:
           snap: ${{ steps.build.outputs.snap }}
-          # Keep every channel on the newest revision. Leaving candidate,
-          # beta or edge behind keeps their outdated staged packages
-          # published and triggers Snap Store security-notice emails.
-          release: latest/stable,latest/candidate,latest/beta,latest/edge
+          release: stable
