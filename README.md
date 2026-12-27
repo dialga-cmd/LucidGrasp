@@ -2,15 +2,11 @@
 
 <p align="center">
   <a href="https://github.com/dialga-cmd/LucidGrasp/releases"><img alt="Downloads" src="docs/badges/downloads.svg"></a>
-  <a href="https://github.com/dialga-cmd/LucidGrasp/releases"><img alt="GitHub Releases" src="https://img.shields.io/github/v/release/dialga-cmd/LucidGrasp"></a>
-  <a href="https://github.com/dialga-cmd/LucidGrasp/releases/latest/download/lucidgrasp-linux-x64.tar.gz"><img alt="Available on Linux" src="https://img.shields.io/badge/Linux-available-brightgreen"></a>
-  <a href="https://github.com/dialga-cmd/LucidGrasp/releases/latest/download/LucidGrasp_Setup_x64.exe"><img alt="Available on Windows" src="https://img.shields.io/badge/Windows-available-brightgreen"></a>
-  <a href="https://github.com/dialga-cmd/LucidGrasp/releases"><img alt="Available on macOS" src="https://img.shields.io/badge/macOS-available-brightgreen"></a>
-  <a href="https://github.com/dialga-cmd/LucidGrasp/releases/latest/download/LucidGrasp-x86_64.AppImage"><img alt="AppImage" src="https://img.shields.io/badge/AppImage-available-brightgreen"></a>
-  <a href="https://build.opensuse.org/package/show/home:dialga-cmd/lucidgrasp"><img alt="Published on OBS" src="https://img.shields.io/badge/OBS-published-brightgreen"></a>
-  <a href="https://launchpad.net/~realdialga/+archive/ubuntu/lucidgrasp"><img alt="Published on Launchpad PPA" src="https://img.shields.io/badge/Launchpad%20PPA-published-brightgreen"></a>
-  <a href="https://snapcraft.io/lucidgrasp"><img alt="Published on Snap Store" src="https://img.shields.io/badge/Snap%20Store-published-brightgreen"></a>
-  <a href="https://github.com/dialga-cmd/lucidgrasp-bucket"><img alt="Published on Scoop" src="https://img.shields.io/badge/Scoop-published-brightgreen"></a>
+  <a href="https://github.com/dialga-cmd/LucidGrasp/releases/latest"><img alt="Latest release" src="docs/badges/release.svg"></a>
+  <a href="https://github.com/dialga-cmd/LucidGrasp/actions"><img alt="CI build status" src="docs/badges/build.svg"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="docs/badges/license.svg"></a>
+  <a href="#downloads"><img alt="Supported platforms" src="docs/badges/platforms.svg"></a>
+  <a href="#how-it-works"><img alt="Tech stack" src="docs/badges/stack.svg"></a>
 </p>
 
 LucidGrasp is a high performance image search engine built to identify and match visual media. It operates by breaking down images at the pixel level, analyzing their structural patterns, color distributions, and keypoint features to produce a precise similarity percentage between any two images. It is built with C++ and OpenCV for raw speed, and Qt6 for the graphical interface.

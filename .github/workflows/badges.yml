@@ -1,4 +1,4 @@
-name: Refresh Downloads Badge
+name: Refresh README Badges
 
 on:
   schedule:
@@ -18,17 +18,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Compute total release downloads and render SVG
+      - name: Generate README badges from GitHub API
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 packaging/downloads_badge.py docs/badges/downloads.svg
+        run: python3 packaging/badges.py docs/badges
 
-      - name: Commit updated badge
+      - name: Commit updated badges
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add docs/badges/downloads.svg
+          git add docs/badges
           if ! git diff --cached --quiet; then
-            git commit -m "docs: refresh downloads badge"
+            git commit -m "docs: refresh README badges"
             git push
           fi
