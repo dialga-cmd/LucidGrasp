@@ -18,6 +18,7 @@ namespace {
 constexpr int kDctN = 32;
 constexpr int kHashSide = 8;
 constexpr double kPi = 3.14159265358979323846;
+constexpr uint64_t kFnvOffsetBasis = 14695981039346656037ULL;
 
 uint64_t fnv1a64(const char* data, size_t len, uint64_t hash)
 {
@@ -85,7 +86,7 @@ uint64_t fileHash(const QString& path)
     if (!f.open(QIODevice::ReadOnly))
         return 0;
 
-    uint64_t hash = 14695981039346656037ULL;
+    uint64_t hash = kFnvOffsetBasis;
     char buf[65536];
     for (;;) {
         const qint64 n = f.read(buf, sizeof(buf));
@@ -94,6 +95,12 @@ uint64_t fileHash(const QString& path)
         hash = fnv1a64(buf, static_cast<size_t>(n), hash);
     }
     return hash;
+}
+
+uint64_t byteHash(const QByteArray& data)
+{
+    return fnv1a64(data.constData(), static_cast<size_t>(data.size()),
+                   kFnvOffsetBasis);
 }
 
 uint64_t computePHash(const QImage& image)
@@ -233,9 +240,14 @@ double histIntersection(const std::array<uint8_t, kHistBins>& a,
     return std::min(1.0, double(inter) / 255.0);
 }
 
+bool isExactMatch(uint64_t expected, uint64_t candidate)
+{
+    return expected != 0 && expected == candidate;
+}
+
 bool isExactMatch(const Features& a, const Features& b)
 {
-    return a.fileHash != 0 && a.fileHash == b.fileHash;
+    return isExactMatch(a.fileHash, b.fileHash);
 }
 
 bool isStale(const Features& f, const QString& path)

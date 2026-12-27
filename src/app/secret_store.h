@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <functional>
 #include <thread>
 
 #include <QHash>
@@ -59,6 +60,11 @@ public:
     // lower layer first.
     StoredSecret load(const QString& providerId) const;
 
+    // Non-blocking read of the cache (plus the environment override). Returns
+    // an empty secret on a cache miss instead of spawning a helper program, so
+    // GUI state updates cannot stall on the keychain.
+    StoredSecret cached(const QString& providerId) const;
+
     // Writes to the keychain if it can, otherwise to the INI file. Returns
     // false only when neither layer accepted the value.
     bool save(const QString& providerId, const QString& key);
@@ -95,10 +101,13 @@ public:
     // the GUI thread that is ten process spawns -- each with a multi-second
     // timeout and, on macOS, the possibility of raising its own authorisation
     // dialog -- so simply opening the page could freeze the window for seconds.
-    // Call it when the server starts, which is before the browser is even sent
-    // to the page. Returns immediately. Calling it again while a preload is
-    // already running is a no-op rather than a second thread.
-    void preloadAsync();
+    // Call it as early as possible (the window constructor, before the server
+    // starts), which is before the browser is even sent to the page. Returns
+    // immediately. Calling it again while a preload is already running is a
+    // no-op rather than a second thread. `onComplete`, when given, runs on the
+    // worker thread once the sweep finishes, so callers can marshal it back
+    // onto the GUI thread to refresh dependent state.
+    void preloadAsync(std::function<void()> onComplete = {});
 
 private:
     bool iniSave(const QString& providerId, const QString& key);
@@ -141,8 +150,15 @@ private:
     StoredSecret cachedOrLoad(const QString& providerId) const;
     // Both const because they only write members that are already mutable: a
     // const load() has to be able to fill the cache it just missed on.
-    void cacheStore(const QString& providerId, const StoredSecret& secret) const;
+    // Used by background resolution: a save/remove bumps mutationGeneration_
+    // under cacheMutex_, so a result resolved before that write is discarded
+    // rather than resurrecting a stale key.
+    void cacheStoreIfUnchanged(const QString& providerId,
+                               const StoredSecret& secret,
+                               quint64 generation) const;
     void cacheForget(const QString& providerId) const;
+
+    mutable std::atomic<quint64> mutationGeneration_{0};
 };
 
 }  // namespace app

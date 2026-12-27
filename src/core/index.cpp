@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <exception>
 #include <iterator>
 
 #include <QDataStream>
@@ -73,12 +74,6 @@ bool isSystemPath(const QString &path)
 #endif
 }
 
-QString resolveRoot(const QString &rootDir)
-{
-  const QString canonical = QFileInfo(rootDir).canonicalFilePath();
-  return canonical.isEmpty() ? QDir(rootDir).absolutePath() : canonical;
-}
-
 bool collectImages(const QString &startDir, QStringList &out,
                    const std::function<bool(int)> &keepGoing)
 {
@@ -128,6 +123,12 @@ bool collectImages(const QString &startDir, QStringList &out,
   return true;
 }
 
+}  // namespace
+
+QString resolveRoot(const QString &rootDir)
+{
+  const QString canonical = QFileInfo(rootDir).canonicalFilePath();
+  return canonical.isEmpty() ? QDir(rootDir).absolutePath() : canonical;
 }
 
 QString defaultIndexPath(const QString &rootDir) {
@@ -283,24 +284,62 @@ bool ImageIndex::load(const QString &filePath) {
 
   quint32 magic = 0, version = 0, count = 0;
   qint32 errors = 0;
-  in >> magic >> version >> root_ >> errors >> count;
+  QString loadedRoot;
+  in >> magic >> version >> loadedRoot >> errors >> count;
   if (in.status() != QDataStream::Ok || magic != kMagic || version != kVersion) {
     clear();
     return false;
   }
-
-  constexpr qint64 kMinBytesPerEntry = 5 * sizeof(quint64) + kHistBins;
-  if (qint64(count) * kMinBytesPerEntry > f.size()) {
+  // The cache stores absolute paths resolved against this root; never trust a
+  // root that is not canonical or a library path that has since been replaced.
+  if (loadedRoot.isEmpty() || loadedRoot != resolveRoot(loadedRoot)) {
     clear();
     return false;
   }
 
-  entries_.resize(count);
-  errors_ = errors;
-  for (IndexEntry &e : entries_) {
+  // Bounded by the file size without overflowing on a huge declared count.
+  constexpr qint64 kMinBytesPerEntry = 5 * sizeof(quint64) + kHistBins;
+  if (quint64(count) > quint64(f.size()) / quint64(kMinBytesPerEntry)) {
+    clear();
+    return false;
+  }
+
+  const QDir root(loadedRoot);
+  QString rootPrefix = QDir::cleanPath(root.absolutePath());
+  if (!rootPrefix.endsWith(QLatin1Char('/')))
+    rootPrefix += QLatin1Char('/');
+#ifdef Q_OS_WIN
+  const Qt::CaseSensitivity cs = Qt::CaseInsensitive;
+#else
+  const Qt::CaseSensitivity cs = Qt::CaseSensitive;
+#endif
+  const auto relPathIsSafe = [&](const QString &relPath) {
+    if (relPath.isEmpty() || QDir::isAbsolutePath(relPath))
+      return false;
+    const QString normal = QDir::fromNativeSeparators(relPath);
+    for (const QString &part : normal.split(QLatin1Char('/'))) {
+      if (part == QLatin1String(".."))
+        return false;
+    }
+    const QString abs = QDir::cleanPath(root.absoluteFilePath(normal));
+    return abs.startsWith(rootPrefix, cs) && abs != rootPrefix;
+  };
+
+  std::vector<IndexEntry> loaded;
+  try {
+    loaded.resize(count);
+  } catch (const std::exception &) {
+    clear();
+    return false;
+  }
+  for (IndexEntry &e : loaded) {
     quint64 fh = 0, ph = 0, dh = 0;
     qint64 size = -1, mtimeMs = 0;
     in >> e.relPath >> fh >> ph >> dh >> size >> mtimeMs;
+    if (!relPathIsSafe(e.relPath)) {
+      clear();
+      return false;
+    }
     e.features.fileHash = fh;
     e.features.phash = ph;
     e.features.dhash = dh;
@@ -316,6 +355,9 @@ bool ImageIndex::load(const QString &filePath) {
     clear();
     return false;
   }
+  root_ = loadedRoot;
+  errors_ = errors;
+  entries_ = std::move(loaded);
   return true;
 }
 

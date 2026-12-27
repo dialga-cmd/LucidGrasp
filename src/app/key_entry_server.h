@@ -12,6 +12,7 @@ class QTimer;
 
 namespace app {
 
+struct Provider;
 class SecretStore;
 
 // Serves the bring-your-own-key page on an OS-assigned loopback port and
@@ -64,6 +65,10 @@ public:
     // True when `host` is "127.0.0.1" or "localhost", optionally ":port", and
     // the port, if present, is ours.
     static bool hostIsLoopback(const QByteArray& host, quint16 port);
+    // Interprets a provider probe response. Exposed for the self-test.
+    static void judgeProbe(const Provider& provider, int status,
+                           const QByteArray& body, const QString& netError,
+                           bool withKey, bool* ok, QString* message);
 
 signals:
     // One per completed Validate click, whether or not a browser is still

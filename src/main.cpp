@@ -77,7 +77,7 @@ int runCli(const QStringList& args)
     const QString loadFrom = QFileInfo::exists(cache) ? cache : legacy;
 
     if (!reindex && QFileInfo::exists(loadFrom) && index.load(loadFrom)
-        && !index.empty()) {
+        && index.root() == core::resolveRoot(library) && !index.empty()) {
         loaded = true;
     } else {
         int lastPct = -1;
@@ -192,6 +192,10 @@ int main(int argc, char* argv[])
         QStringLiteral("io.github.dialga_cmd.LucidGrasp"));
     MainWindow window;
     window.resize(1100, 700);
+    // The Welcome dialog is the entry gate: closing it must exit the app
+    // rather than leave an unagreed main window running.
+    if (!window.showWelcomeDialog())
+        return 0;
     window.show();
     return app.exec();
 }

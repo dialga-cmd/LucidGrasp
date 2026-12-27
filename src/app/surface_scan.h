@@ -21,6 +21,7 @@ struct SurfaceResult {
     double similarity = 0.0;  // 0-1 where the provider gives a score; -1 when unknown
     QString extra;         // provider-specific note (e.g. trace.moe episode/timestamps)
     QString error;        // non-empty when this provider returned no usable result
+    bool exact = false;   // downloaded bytes match the query file byte-for-byte
 };
 
 // Progress callback: (done, total, currentProvider).
@@ -28,7 +29,7 @@ using SurfaceProgress = std::function<void(int done, int total, const QString& c
 
 // Fired on the calling thread after each provider's results are ready.
 // Callers should marshal it to the GUI thread. The batch is the slice of
-// results produced by this provider only, already ordered by similarity.
+// results produced by this provider only, in the order it was received.
 using SurfaceBatch = std::function<void(const std::vector<SurfaceResult>& batch)>;
 
 // Runs the reverse-image search across every enabled provider for an image
@@ -37,11 +38,23 @@ using SurfaceBatch = std::function<void(const std::vector<SurfaceResult>& batch)
 // Network work (provider requests and thumbnail downloads) all happens on the
 // calling thread, so callers should run this off the GUI thread.
 //
-// The returned list is ordered by provider (in the order they are in the
-// registry) and within each provider by the provider's own ranking.
+// The returned list is stably partitioned: byte-identical exact matches first,
+// everything else in the order it was received (by provider in registry order,
+// then by each provider's own ranking).
 class SurfaceScan {
 public:
     explicit SurfaceScan(SecretStore* store);
+
+    // Safe filename for a quoted multipart Content-Disposition header.
+    static QString sanitizeMultipartFilename(const QString& path);
+
+    // Same byte-for-byte identity test local indexing uses for EXACT, applied
+    // to image bytes downloaded from a web result.
+    static bool verifyExact(uint64_t queryHash, const QByteArray& candidateBytes);
+
+    // Stable partition: exact matches first, all other rows (including errors)
+    // in the order they were received.
+    static void orderResults(std::vector<SurfaceResult>& results);
 
     // `imagePath` must be a local file path.
     // `cancel` is polled before each provider and while thumbnails download;

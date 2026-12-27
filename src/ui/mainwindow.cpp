@@ -393,7 +393,9 @@ protected:
   void reject() override {}
   void closeEvent(QCloseEvent *event) override {
     event->accept();
-    QCoreApplication::quit();
+    // End only this nested exec(), not app.exec(): main() checks the dialog
+    // result and exits without showing the main window when it is Rejected.
+    QDialog::done(QDialog::Rejected);
   }
 };
 
@@ -759,9 +761,15 @@ MainWindow::MainWindow(QWidget *parent)
 
   darkMode_ = systemPrefersDark();
   applyTheme();
-  updateActions();
 
-  QTimer::singleShot(0, this, &MainWindow::showWelcomeDialog);
+  // Prime the key cache off the GUI thread before any action reads it. On a
+  // cold start, updateActions() runs during construction and must never spawn
+  // keychain helpers synchronously; refresh once the sweep finishes.
+  secrets_.preloadAsync([this] {
+    QMetaObject::invokeMethod(this, [this] { updateActions(); },
+                              Qt::QueuedConnection);
+  });
+  updateActions();
 }
 
 MainWindow::~MainWindow() {
@@ -934,12 +942,12 @@ void MainWindow::showAboutDialog() {
                QStringLiteral("adityaraj1234@duck.com")));
 }
 
-void MainWindow::showWelcomeDialog() {
+bool MainWindow::showWelcomeDialog() {
   QSettings agreement(QSettings::IniFormat, QSettings::UserScope,
                       QCoreApplication::organizationName(),
                       QCoreApplication::applicationName());
   if (agreement.value(QStringLiteral("legal/agreed"), false).toBool())
-    return;
+    return true;
 
   auto *dialog = new AgreementDialog(this);
   dialog->setWindowTitle(tr("Welcome"));
@@ -1019,8 +1027,9 @@ void MainWindow::showWelcomeDialog() {
     dialog->accept();
   });
 
-  dialog->exec();
+  const int result = dialog->exec();
   dialog->deleteLater();
+  return result == QDialog::Accepted;
 }
 
 void MainWindow::showPrivacyDialog() {
@@ -1242,9 +1251,13 @@ void MainWindow::appendSurfaceBatch(
       imgLabel->setCursor(Qt::PointingHandCursor);
       lay->addWidget(imgLabel, 0, Qt::AlignHCenter);
 
-      // Source label
-      auto *srcLabel = new QLabel(r.providerName, card);
-      srcLabel->setObjectName(QStringLiteral("cardSource"));
+      // Source label (byte-verified exact hits are marked like local results)
+      auto *srcLabel =
+          new QLabel(r.exact ? QStringLiteral("EXACT · ") + r.providerName
+                             : r.providerName,
+                     card);
+      srcLabel->setObjectName(r.exact ? QStringLiteral("cardSourceExact")
+                                      : QStringLiteral("cardSource"));
       srcLabel->setAlignment(Qt::AlignCenter);
       srcLabel->setToolTip(r.url);
       lay->addWidget(srcLabel);
@@ -1265,8 +1278,19 @@ void MainWindow::appendSurfaceBatch(
     item->setData(Qt::UserRole + 2, QVariant(1));  // sentinel: web result
     if (!r.fullImage.isEmpty())
       item->setData(Qt::UserRole + 3, r.fullImage);
+    item->setData(Qt::UserRole + 4, r.exact);
 
-    results_->addItem(item);
+    // Verified exact hits go on top, in received order; everything else is
+    // appended in the order the sources returned it. Finding the boundary
+    // after the existing exact cards keeps earlier exacts ahead of later ones.
+    int insertAt = 0;
+    while (insertAt < results_->count() &&
+           results_->item(insertAt)->data(Qt::UserRole + 4).toBool())
+      ++insertAt;
+    if (!r.exact)
+      insertAt = results_->count();
+
+    results_->insertItem(insertAt, item);
     results_->setItemWidget(item, card);
   }
 
@@ -1444,7 +1468,8 @@ void MainWindow::tryLoadIndex(const QString &dir) {
   const QString legacy = core::legacyIndexPath(dir);
   const QString load = QFile::exists(path) ? path : legacy;
 
-  if (QFile::exists(load) && index_.load(load) && !index_.empty()) {
+  if (QFile::exists(load) && index_.load(load)
+      && index_.root() == core::resolveRoot(dir) && !index_.empty()) {
     stats_->setText(
         QStringLiteral("Loaded cached index: %1 images (%2 skipped)")
             .arg(index_.size())
@@ -1554,7 +1579,9 @@ void MainWindow::onIndexFinished(bool ok,
   progress_->setValue(100);
   index_ = std::move(*index);
 
-  const bool saved = index_.save(core::defaultIndexPath(libEdit_->text()));
+  // Save against the root that was actually indexed, not whatever the library
+  // field currently says.
+  const bool saved = index_.save(core::defaultIndexPath(index_.root()));
 
   stats_->setText(QStringLiteral("Indexed %1 images (%2 skipped)%3")
                       .arg(index_.size())
@@ -1776,7 +1803,8 @@ QListWidgetItem *MainWindow::currentResult() const {
 
 void MainWindow::revealResult() {
   QListWidgetItem *item = currentResult();
-  if (!item)
+  if (!item || indexing_ || searching_ ||
+      item->data(Qt::UserRole + 2).toInt() == 1)
     return;
   const QString path = item->data(Qt::UserRole).toString();
 
@@ -1812,7 +1840,8 @@ void MainWindow::revealResult() {
 
 void MainWindow::trashResult() {
   QListWidgetItem *item = currentResult();
-  if (!item)
+  if (!item || indexing_ || searching_ ||
+      item->data(Qt::UserRole + 2).toInt() == 1)
     return;
   const QString path = item->data(Qt::UserRole).toString();
   const QString name = QFileInfo(path).fileName();
@@ -1839,7 +1868,8 @@ void MainWindow::trashResult() {
   const int row = results_->row(item);
   delete results_->takeItem(row);
 
-  const bool cached = index_.save(core::defaultIndexPath(libEdit_->text()));
+  const bool cached = index_.save(core::defaultIndexPath(
+      index_.root().isEmpty() ? libEdit_->text() : index_.root()));
 
   statusBar()->showMessage(
       cached ? QStringLiteral("Moved to trash: %1").arg(name)
@@ -1855,8 +1885,9 @@ void MainWindow::updateResultActions() {
   // Reveal-in-file-manager and trash only make sense for local index results,
   // not for web hits returned by a surface scan.
   const bool isWeb = haveResult && item->data(Qt::UserRole + 2).toInt() == 1;
-  revealBtn_->setEnabled(haveResult && !isWeb);
-  trashBtn_->setEnabled(haveResult && !isWeb);
+  const bool canAct = haveResult && !isWeb && !indexing_ && !searching_;
+  revealBtn_->setEnabled(canAct);
+  trashBtn_->setEnabled(canAct);
 }
 
 void MainWindow::viewFullscreen() {
@@ -1906,6 +1937,7 @@ void MainWindow::viewFullscreen() {
 
 
 void MainWindow::setBusy(bool busy) {
+  libEdit_->setEnabled(!busy);
   browseLibBtn_->setEnabled(!busy);
   browseQueryBtn_->setEnabled(!busy);
   thresholdSpin_->setEnabled(!busy);
@@ -1928,9 +1960,7 @@ void MainWindow::openResult(QListWidgetItem *item) {
 
 void MainWindow::updateActions() {
   const bool busy = indexing_ || searching_;
-  const bool canAct = !busy && currentResult() != nullptr;
-  revealBtn_->setEnabled(canAct);
-  trashBtn_->setEnabled(canAct);
+  updateResultActions();
   const bool canIndex = !busy && !libEdit_->text().isEmpty() && !surfaceMode_;
   indexBtn_->setEnabled(indexing_ || canIndex);
   browseLibBtn_->setEnabled(!busy && !surfaceMode_);
@@ -1946,7 +1976,7 @@ void MainWindow::updateActions() {
     for (const auto& p : app::providers()) {
       if (!kReverse.contains(p.id))
         continue;
-      if (!p.needsKey || secrets_.load(p.id).found()) {
+      if (!p.needsKey || secrets_.cached(p.id).found()) {
         anyProvider = true;
         break;
       }
@@ -2139,6 +2169,7 @@ QLabel#cardImage {
     background: @panel; border: 1px solid @border; border-radius: 4px;
 }
 QLabel#cardSource { color: @muted; font-size: 12px; }
+QLabel#cardSourceExact { color: @accent; font-size: 12px; font-weight: 600; }
 QLabel#cardError { color: @muted; font-size: 12px; }
 QPushButton#cardOpenBtn {
     background: @field; border: 1px solid @border; border-radius: 4px;
@@ -2312,7 +2343,9 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
       return true;
     }
     if (keyEvent->key() == Qt::Key_Delete) {
-      if (currentResult())
+      QListWidgetItem *item = currentResult();
+      if (item && !indexing_ && !searching_ &&
+          item->data(Qt::UserRole + 2).toInt() != 1)
         trashResult();
       return true;
     }

@@ -189,9 +189,13 @@ bool buildProbe(const app::Provider& provider, const QString& key, Probe* out,
     return false;
 }
 
-void judgeProbe(const app::Provider& provider, int status,
-                const QByteArray& body, const QString& netError, bool withKey,
-                bool* ok, QString* message)
+}  // namespace
+
+namespace app {
+
+void KeyEntryServer::judgeProbe(const Provider& provider, int status,
+                                const QByteArray& body, const QString& netError,
+                                bool withKey, bool* ok, QString* message)
 {
     const QString& v = provider.validator;
 
@@ -217,9 +221,30 @@ void judgeProbe(const app::Provider& provider, int status,
     }
 
 if (v == QLatin1String("saucenao")) {
+        // Never accept a key on an error status: SauceNAO can return a JSON
+        // object with header.status defaulting to 0 alongside an HTTP 403/500,
+        // which previously counted as "Key accepted.".
+        if (status == 0) {
+            *ok = false;
+            *message = netError.isEmpty()
+                           ? QStringLiteral("No response from SauceNAO.")
+                           : netError;
+            return;
+        }
+        if (status == 429) {
+            *ok = true;
+            *message = QStringLiteral("Key accepted — rate limited by SauceNAO.");
+            return;
+        }
+        if (status < 200 || status >= 300) {
+            *ok = false;
+            *message = QStringLiteral("Could not verify SauceNAO key (HTTP %1).")
+                           .arg(status);
+            return;
+        }
         const QJsonObject root = QJsonDocument::fromJson(body).object();
         const QJsonObject header = root.value(QStringLiteral("header")).toObject();
-        if (root.isEmpty()) {
+        if (root.isEmpty() || !header.contains(QStringLiteral("status"))) {
             *ok = false;
             *message = QStringLiteral("Unexpected SauceNAO response (HTTP %1).")
                            .arg(status);
@@ -287,10 +312,6 @@ if (v == QLatin1String("saucenao")) {
         *message = QStringLiteral("Could not verify (HTTP %1).").arg(status);
     }
 }
-
-}  // namespace
-
-namespace app {
 
 KeyEntryServer::KeyEntryServer(SecretStore* store, QObject* parent)
     : QObject(parent)
@@ -668,8 +689,9 @@ void KeyEntryServer::handleValidate(QTcpSocket* socket, const QByteArray& body)
 
                 bool ok = false;
                 QString message;
-                judgeProbe(*provider, status, payload, reply->errorString(),
-                           withKey, &ok, &message);
+                KeyEntryServer::judgeProbe(*provider, status, payload,
+                                           reply->errorString(), withKey, &ok,
+                                           &message);
                 finishValidation(guard, providerId, ok, message);
             });
 }

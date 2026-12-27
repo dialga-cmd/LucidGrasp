@@ -3,16 +3,22 @@
 #include "app/key_entry_server.h"
 #include "app/providers.h"
 #include "app/secret_store.h"
+#include "app/surface_scan.h"
 #include "app/update_checker.h"
+#include "core/cv_matcher.h"
 #include "core/features.h"
 #include "core/index.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
+#include <thread>
 #include <vector>
 
 #include <QByteArray>
 #include <QColor>
 #include <QCoreApplication>
+#include <QDataStream>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -908,6 +914,222 @@ int runSelfTest()
         } else {
             std::printf("PASS: keys round-trip, masks hide the value, "
                         "requests parse\n\n");
+        }
+    }
+
+    std::printf("Case 13 — high-severity regression checks:\n");
+    {
+        int caseFailures = 0;
+        auto require = [&caseFailures](bool cond, const char* what) {
+            if (!cond) {
+                std::printf("  FAIL: %s\n", what);
+                ++caseFailures;
+            }
+        };
+
+        // H1: a cache must never allocate an unbounded count or resolve
+        // relative paths outside its own root.
+        const auto writeCache = [](const QString& path, const QString& root,
+                                   quint32 count, const QString* rel) {
+            QFile f(path);
+            if (!f.open(QIODevice::WriteOnly))
+                return false;
+            QDataStream out(&f);
+            out.setVersion(QDataStream::Qt_6_2);
+            out << quint32(0x494D5349u) << quint32(2) << root << qint32(0)
+                << count;
+            if (rel) {
+                out << *rel << quint64(0) << quint64(0) << quint64(0)
+                    << qint64(1) << qint64(0);
+                out.writeRawData(QByteArray(core::kHistBins, '\0').constData(),
+                                 core::kHistBins);
+            }
+            f.close();
+            return out.status() == QDataStream::Ok;
+        };
+
+        const QString huge = base + QStringLiteral("/huge_count.bin");
+        const QString escape = base + QStringLiteral("/escape.bin");
+        const QString absolute = base + QStringLiteral("/absolute.bin");
+        const QString safe = base + QStringLiteral("/safe_rel.bin");
+        const QString tlibRoot = core::resolveRoot(tlib);
+        const QString parentRel = QStringLiteral("../library/original.png");
+        const QString absRel = QStringLiteral("/etc/passwd");
+        const QString okRel = QStringLiteral("nonexistent.png");
+        require(writeCache(huge, tlibRoot, 100000, nullptr)
+                    && writeCache(escape, tlibRoot, 1, &parentRel)
+                    && writeCache(absolute, tlibRoot, 1, &absRel)
+                    && writeCache(safe, tlibRoot, 1, &okRel),
+                "could not write synthetic cache fixtures");
+
+        core::ImageIndex bad;
+        require(!bad.load(huge) && bad.empty(),
+                "a huge declared count must be refused");
+        require(!bad.load(escape) && bad.empty(),
+                "a parent-directory relPath must be refused");
+        require(!bad.load(absolute) && bad.empty(),
+                "an absolute relPath must be refused");
+        core::ImageIndex safeIndex;
+        require(safeIndex.load(safe) && safeIndex.size() == 1
+                    && safeIndex.root() == tlibRoot,
+                "a safe relative cache entry must still load");
+
+        // H2: when ORB descriptors exist on only one side, SSIM+hist must be
+        // renormalized instead of capping a near-identical pair at 0.65.
+        QImage smooth(256, 256, QImage::Format_RGB32);
+        smooth.fill(QColor(120, 140, 160));
+        QImage dotted = smooth;
+        {
+            QPainter p(&dotted);
+            p.fillRect(120, 120, 3, 3, Qt::black);
+        }
+        core::CvMatcher matcher;
+        const core::CvMatcher::Prepared ps = matcher.prepare(smooth);
+        const core::CvMatcher::Prepared pd = matcher.prepare(dotted);
+        require(ps.keypoints.empty() != pd.keypoints.empty(),
+                "the one-sided ORB fixture needs keypoints on exactly one side");
+        const double oneSided = matcher.match(ps, pd);
+        require(oneSided > 0.85,
+                "one-sided ORB must not cap a near-identical pair at 0.65");
+
+        // H3: background preload must not overwrite a concurrent save/remove.
+        {
+            app::SecretStore racer(base + QStringLiteral("/secrets/race.ini"));
+            racer.setKeychainEnabled(false);
+            std::atomic<bool> done{false};
+            racer.preloadAsync([&done] { done.store(true); });
+            bool writesOk = true;
+            for (int i = 0; i < 20; ++i) {
+                const QString value = QStringLiteral("value-%1").arg(i);
+                if (!racer.save(QStringLiteral("serpapi"), value) ||
+                    racer.load(QStringLiteral("serpapi")).value != value)
+                    writesOk = false;
+            }
+            require(writesOk, "saves during preload must be readable straight back");
+            require(racer.remove(QStringLiteral("serpapi")),
+                    "removing during preload should succeed");
+            for (int i = 0; i < 100 && !done.load(); ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            require(done.load(), "preload should finish");
+            require(!racer.cached(QStringLiteral("serpapi")).found(),
+                    "preload must not resurrect a removed key");
+        }
+
+        // H4: SauceNAO probe must never accept an error HTTP status.
+        const app::Provider* sauce =
+            app::providerById(QStringLiteral("saucenao"));
+        require(sauce != nullptr, "SauceNAO should be in the registry");
+        if (sauce) {
+            bool ok = true;
+            QString msg;
+            auto judge = [&](int status, const QByteArray& body,
+                             const QString& netError) {
+                ok = false;
+                msg.clear();
+                app::KeyEntryServer::judgeProbe(*sauce, status, body, netError,
+                                                true, &ok, &msg);
+                return ok;
+            };
+            require(!judge(500, R"({"header":{"status":0}})", ""),
+                    "HTTP 500 with JSON must not validate a SauceNAO key");
+            require(!judge(403, R"({"header":{"status":0}})", ""),
+                    "HTTP 403 with JSON must not validate a SauceNAO key");
+            require(!judge(0, "", "connection failed"),
+                    "network errors must not validate a SauceNAO key");
+            require(judge(200, R"({"header":{"status":-2}})", ""),
+                    "SauceNAO rate-limit status should still be accepted");
+            require(!judge(200, R"({"header":{"status":-1,"message":"bad"}})", ""),
+                    "a negative SauceNAO header status must be rejected");
+        }
+
+        // H5: multipart filename cannot inject MIME headers or break quoting.
+        require(app::SurfaceScan::sanitizeMultipartFilename(
+                    QStringLiteral("/tmp/a\r\nX-Injected: yes\".png"))
+                    == QStringLiteral("a__X-Injected: yes_.png"),
+                "CR, LF and quotes must be stripped from multipart filenames");
+        require(app::SurfaceScan::sanitizeMultipartFilename(QStringLiteral("/tmp/"))
+                    == QStringLiteral("upload.png"),
+                "an empty filename must fall back to upload.png");
+
+        if (caseFailures) {
+            std::printf("FAIL: %d regression check(s) wrong\n\n", caseFailures);
+            ++failures;
+        } else {
+            std::printf("PASS: cache validation, one-sided ORB, key races, "
+                        "probes and multipart names\n\n");
+        }
+    }
+
+    std::printf("Case 14 — surface exact identity and received order:\n");
+    {
+        int caseFailures = 0;
+        auto require = [&caseFailures](bool cond, const char* what) {
+            if (!cond) {
+                std::printf("  FAIL: %s\n", what);
+                ++caseFailures;
+            }
+        };
+
+        // Byte hash must agree with the file hash used by local indexing.
+        const QString probe = base + QStringLiteral("/surface_probe.bin");
+        const QByteArray bytes("exact-image-bytes\0with-binary", 29);
+        {
+            QFile f(probe);
+            require(f.open(QIODevice::WriteOnly)
+                        && f.write(bytes) == bytes.size(),
+                    "could not write the identity fixture");
+        }
+        const uint64_t queryHash = core::fileHash(probe);
+        require(queryHash != 0 && core::byteHash(bytes) == queryHash,
+                "byteHash and fileHash must use the same hash function");
+        require(core::isExactMatch(queryHash, queryHash),
+                "identical hashes are an exact match");
+        require(!core::isExactMatch(0, 0),
+                "a zero hash is never an exact match");
+        require(app::SurfaceScan::verifyExact(queryHash, bytes),
+                "identical downloaded bytes verify as exact");
+        QByteArray modified = bytes;
+        modified[0] = 'X';
+        require(!app::SurfaceScan::verifyExact(queryHash, modified),
+                "a single differing byte is not exact");
+        require(!app::SurfaceScan::verifyExact(queryHash, QByteArray()),
+                "empty downloaded bytes are not exact");
+
+        // Exact hits float to the top; every other row keeps received order.
+        auto hit = [](const QString& tag, bool exact) {
+            app::SurfaceResult r;
+            r.url = tag;
+            r.exact = exact;
+            return r;
+        };
+        std::vector<app::SurfaceResult> ordered = {
+            hit(QStringLiteral("first"), false),
+            hit(QStringLiteral("exact-A"), true),
+            hit(QStringLiteral("second"), false),
+            hit(QStringLiteral("error-row"), false),
+            hit(QStringLiteral("exact-B"), true),
+            hit(QStringLiteral("third"), false),
+        };
+        app::SurfaceScan::orderResults(ordered);
+        const QStringList got = {
+            ordered[0].url, ordered[1].url, ordered[2].url,
+            ordered[3].url, ordered[4].url, ordered[5].url,
+        };
+        const QStringList expected = {
+            QStringLiteral("exact-A"), QStringLiteral("exact-B"),
+            QStringLiteral("first"), QStringLiteral("second"),
+            QStringLiteral("error-row"), QStringLiteral("third"),
+        };
+        require(got == expected,
+                "exact hits first, all other rows in received order");
+
+        if (caseFailures) {
+            std::printf("FAIL: %d surface exact check(s) wrong\n\n",
+                        caseFailures);
+            ++failures;
+        } else {
+            std::printf("PASS: shared byte identity and exact-first "
+                        "received order\n\n");
         }
     }
 

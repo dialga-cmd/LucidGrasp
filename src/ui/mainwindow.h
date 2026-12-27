@@ -38,6 +38,10 @@ public:
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
 
+    // Returns true when the legal agreement is in place (or was just given);
+    // false means the user closed the Welcome dialog to exit.
+    bool showWelcomeDialog();
+
 protected:
     void showEvent(QShowEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
@@ -104,7 +108,6 @@ private:
     void showAboutDialog();
     void showPrivacyDialog();
     void showLegalNoticesDialog();
-    void showWelcomeDialog();
     void openExternal(const QString& url);
     void openIssuePage(const QString& title, const QString& body);
     void equalizePanelHeights();

@@ -122,13 +122,19 @@ double CvMatcher::match(const Prepared &a, const Prepared &b) const {
 
   const double ssim = computeSSIM(a.gray, b.gray);
   const double hist = cv::compareHist(a.hist, b.hist, cv::HISTCMP_INTERSECT);
+  // ORB is only unavailable when either side has no keypoints/descriptors at
+  // all. Renormalize SSIM + histogram over their own weights in that case so a
+  // smooth image still reaches 1.0 against itself; when both sides have
+  // descriptors, zero good matches is a real (bad) ORB score, not a renormalize
+  // signal.
+  const bool orbAvailable = !a.keypoints.empty() && !b.keypoints.empty() &&
+                            !a.descriptors.empty() && !b.descriptors.empty();
+  if (!orbAvailable)
+    return std::min(1.0, (0.45 * ssim + 0.20 * hist) / 0.65);
+
   const double orb = orbSimilarity(a.keypoints, a.descriptors, b.keypoints,
                                    b.descriptors);
-
-  if (a.keypoints.empty() && b.keypoints.empty())
-    return (0.45 * ssim + 0.20 * hist) / 0.65;
-
-  return 0.45 * ssim + 0.35 * orb + 0.20 * hist;
+  return std::min(1.0, 0.45 * ssim + 0.35 * orb + 0.20 * hist);
 }
 
 }

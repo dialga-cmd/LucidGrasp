@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 
+#include <QByteArray>
 #include <QImage>
 #include <QString>
 
@@ -19,7 +20,11 @@ struct Features {
     std::array<uint8_t, kHistBins> hist{};
 };
 
+// FNV-1a 64 over the raw bytes of a file or an in-memory image; both overloads
+// feed the exact same hash function so a downloaded copy can be compared to a
+// local file byte-for-byte.
 uint64_t fileHash(const QString& path);
+uint64_t byteHash(const QByteArray& data);
 
 QImage loadScaled(const QString& path, int maxSide);
 
@@ -33,6 +38,7 @@ bool extractFeatures(const QString& path, Features& out,
 double hammingSimilarity(uint64_t a, uint64_t b);
 double histIntersection(const std::array<uint8_t, kHistBins>& a,
                         const std::array<uint8_t, kHistBins>& b);
+bool isExactMatch(uint64_t expected, uint64_t candidate);
 bool isExactMatch(const Features& a, const Features& b);
 
 bool isStale(const Features& f, const QString& path);

@@ -2,6 +2,7 @@
 
 #include "app/providers.h"
 #include "app/secret_store.h"
+#include "core/features.h"
 
 #include <QBuffer>
 #include <QCoreApplication>
@@ -21,6 +22,23 @@
 #include <QUrl>
 #include <QUrlQuery>
 #include <algorithm>
+
+namespace app {
+
+QString SurfaceScan::sanitizeMultipartFilename(const QString& path)
+{
+    QString fileName = QFileInfo(path).fileName();
+    if (fileName.isEmpty())
+        fileName = QStringLiteral("upload.png");
+    // The name goes into a quoted MIME header verbatim; strip line breaks and
+    // quotes so a crafted filename cannot inject headers or multipart parts.
+    for (QChar &c : fileName) {
+        if (c == QLatin1Char('\r') || c == QLatin1Char('\n') ||
+            c == QLatin1Char('"'))
+            c = QLatin1Char('_');
+    }
+    return fileName;
+}
 
 namespace {
 
@@ -444,9 +462,19 @@ void parseSerpApi(const QByteArray& payload, const QString& id,
 
 }  // namespace
 
-namespace app {
-
 SurfaceScan::SurfaceScan(SecretStore* store) : store_(store) {}
+
+bool SurfaceScan::verifyExact(uint64_t queryHash,
+                              const QByteArray& candidateBytes)
+{
+    return core::isExactMatch(queryHash, core::byteHash(candidateBytes));
+}
+
+void SurfaceScan::orderResults(std::vector<SurfaceResult>& results)
+{
+    std::stable_partition(results.begin(), results.end(),
+                          [](const SurfaceResult& r) { return r.exact; });
+}
 
 std::vector<SurfaceResult> SurfaceScan::search(
     const QString& imagePath,
@@ -455,6 +483,9 @@ std::vector<SurfaceResult> SurfaceScan::search(
     const std::function<bool()>& cancel)
 {
     std::vector<SurfaceResult> results;
+    // Local indexing's EXACT means identical file bytes (FNV-1a 64). Use the
+    // same predicate against the bytes downloaded from each web result.
+    const uint64_t queryHash = core::fileHash(imagePath);
 
     // The reverse-native providers are the ones that actually turn an image
     // into web results. The keyword-only rows in the registry are second-stage
@@ -621,9 +652,7 @@ std::vector<SurfaceResult> SurfaceScan::search(
                 part("numres", "10");
                 {
                     const QString fileName =
-                        QFileInfo(imagePath).fileName().isEmpty()
-                            ? QStringLiteral("upload.png")
-                            : QFileInfo(imagePath).fileName();
+                        sanitizeMultipartFilename(imagePath);
                     multipart +=
                         QStringLiteral("--%1\r\n").arg(boundary).toUtf8() +
                         QByteArray("Content-Disposition: form-data; "
@@ -742,52 +771,24 @@ std::vector<SurfaceResult> SurfaceScan::search(
                 continue;
             const QByteArray raw = fetchBytes(net, result.thumbnail);
             if (!raw.isEmpty())
-              result.fullImage = raw;
+                result.fullImage = raw;
             result.thumbnailData = thumbnailFromBytes(raw);
+            result.exact = verifyExact(queryHash, result.fullImage);
         }
 
-        // Hand this provider's slice to the caller so it can render the grid
-        // one provider at a time instead of waiting for the whole scan.
+        // Hand this provider's slice to the caller in the order it was
+        // received so the grid renders as the sources answer. The GUI puts
+        // verified exact hits on top as they arrive.
         if (onBatch && (!cancel || !cancel())) {
             std::vector<SurfaceResult> slice(
                 results.begin() + firstResult, results.end());
-            // Order this provider's own hits by similarity so the best
-            // matches from each provider appear first, even before the
-            // global sort runs at the end.
-            std::stable_sort(
-                slice.begin(), slice.end(),
-                [](const SurfaceResult& a, const SurfaceResult& b) {
-                    if (a.error.isEmpty() != b.error.isEmpty())
-                        return !a.error.isEmpty();  // hits before errors
-                    if (a.similarity >= 0.0 && b.similarity >= 0.0)
-                        return a.similarity > b.similarity;
-                    if (a.similarity < 0.0 && b.similarity < 0.0)
-                        return false;  // preserve order among unknowns
-                    return a.similarity >= 0.0;  // scored before unknown
-                });
             onBatch(slice);
         }
     }
 
-    // Sort the whole result set so the most confident matches surface first
-    // regardless of provider. Results with similarity -1 (provider does not
-    // report a score) come after all scored rows. Error rows sink to the
-    // bottom. stable_sort preserves provider order within each band.
-    std::stable_sort(
-        results.begin(), results.end(),
-        [](const SurfaceResult& a, const SurfaceResult& b) {
-            const bool aErr = !a.error.isEmpty();
-            const bool bErr = !b.error.isEmpty();
-            if (aErr != bErr)
-                return bErr;  // non-error before error
-            const bool aScored = a.similarity >= 0.0;
-            const bool bScored = b.similarity >= 0.0;
-            if (aScored != bScored)
-                return aScored;  // scored rows before unknown-score rows
-            if (aScored && bScored && a.similarity != b.similarity)
-                return a.similarity > b.similarity;
-            return false;
-        });
+    // Exact matches on top; every other row keeps the order the software
+    // received it in (no provider-similarity ranking).
+    orderResults(results);
 
     return results;
 }

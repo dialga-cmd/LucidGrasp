@@ -120,8 +120,9 @@ StoredSecret SecretStore::cachedOrLoad(const QString& providerId) const
             return cache_.value(providerId);
     }
 
+    const quint64 generation = mutationGeneration_.load(std::memory_order_acquire);
     const StoredSecret secret = resolvePersistent(providerId);
-    cacheStore(providerId, secret);
+    cacheStoreIfUnchanged(providerId, secret, generation);
     return secret;
 }
 
@@ -130,6 +131,17 @@ StoredSecret SecretStore::load(const QString& providerId) const
     if (providerId.isEmpty())
         return {};
     return cachedOrLoad(providerId);
+}
+
+StoredSecret SecretStore::cached(const QString& providerId) const
+{
+    if (providerId.isEmpty())
+        return {};
+    const StoredSecret env = environmentOverride(providerId);
+    if (env.found())
+        return env;
+    QMutexLocker lock(&cacheMutex_);
+    return cache_.value(providerId);
 }
 
 // The read-only override layer, in one place. Deliberately not folded into
@@ -159,11 +171,14 @@ StoredSecret SecretStore::resolvePersistent(const QString& providerId) const
     return iniLoad(providerId);
 }
 
-void SecretStore::cacheStore(const QString& providerId,
-                             const StoredSecret& secret) const
+void SecretStore::cacheStoreIfUnchanged(const QString& providerId,
+                                        const StoredSecret& secret,
+                                        quint64 generation) const
 {
     QMutexLocker lock(&cacheMutex_);
-    cache_.insert(providerId, secret);
+    if (mutationGeneration_.load(std::memory_order_acquire) == generation &&
+        !preloadCancelled_.load())
+        cache_.insert(providerId, secret);
 }
 
 void SecretStore::cacheForget(const QString& providerId) const
@@ -179,7 +194,7 @@ SecretStore::~SecretStore()
         preloadThread_.join();
 }
 
-void SecretStore::preloadAsync()
+void SecretStore::preloadAsync(std::function<void()> onComplete)
 {
     // One warm-up at a time. Starting a second thread would just race the first
     // one into the same cache, and the second would win the race to be joined
@@ -187,13 +202,19 @@ void SecretStore::preloadAsync()
     if (preloadThread_.joinable())
         return;
 
+    const quint64 generation =
+        mutationGeneration_.load(std::memory_order_acquire);
     preloadCancelled_.store(false);
-    preloadThread_ = std::thread([this] {
+    preloadThread_ = std::thread([this, generation, onComplete] {
         for (const Provider& provider : providers()) {
-            if (preloadCancelled_.load())
-                return;
-            cacheStore(provider.id, resolvePersistent(provider.id));
+            if (preloadCancelled_.load() ||
+                mutationGeneration_.load(std::memory_order_acquire) != generation)
+                break;
+            const StoredSecret secret = resolvePersistent(provider.id);
+            cacheStoreIfUnchanged(provider.id, secret, generation);
         }
+        if (onComplete)
+            onComplete();
     });
 }
 
@@ -209,13 +230,22 @@ bool SecretStore::save(const QString& providerId, const QString& key)
     // back onto the GUI thread that this cache exists to keep clear.
     if (keychainEnabled_ && keychainAvailable()
         && keychainSave(providerId, key)) {
-        cacheStore(providerId, StoredSecret{key, SecretBackend::Keychain});
+        {
+            QMutexLocker lock(&cacheMutex_);
+            mutationGeneration_.fetch_add(1, std::memory_order_acq_rel);
+            cache_.insert(providerId,
+                          StoredSecret{key, SecretBackend::Keychain});
+        }
         return true;
     }
 
     if (!iniSave(providerId, key))
         return false;
-    cacheStore(providerId, StoredSecret{key, SecretBackend::Settings});
+    {
+        QMutexLocker lock(&cacheMutex_);
+        mutationGeneration_.fetch_add(1, std::memory_order_acq_rel);
+        cache_.insert(providerId, StoredSecret{key, SecretBackend::Settings});
+    }
     return true;
 }
 
@@ -227,8 +257,13 @@ bool SecretStore::remove(const QString& providerId)
     if (keychainEnabled_ && keychainAvailable())
         keychainRemove(providerId);  // best effort; the file layer still runs
 
-    cacheForget(providerId);
-    return iniRemove(providerId);
+    const bool removed = iniRemove(providerId);
+    {
+        QMutexLocker lock(&cacheMutex_);
+        mutationGeneration_.fetch_add(1, std::memory_order_acq_rel);
+        cache_.remove(providerId);
+    }
+    return removed;
 }
 
 // --- INI fallback ----------------------------------------------------------

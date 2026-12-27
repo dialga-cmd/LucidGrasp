@@ -3,8 +3,30 @@
 All notable changes are listed here in reverse chronological order. History
 before 1.2.4 is on the [GitHub Releases](https://github.com/dialga-cmd/LucidGrasp/releases) page.
 
-## [Unreleased]
+## [2.0.0] - 2026-12-27
 
+- **Exact-match verification for Surface Scan.** Downloaded result images are
+  now compared with the query file using the same byte-for-byte identity hash
+  that local indexing uses for `EXACT`. Verified exact hits are marked and
+  shown at the top of the grid, in the order they arrived; every other result
+  keeps the exact order the providers returned it in, with no similarity
+  ranking.
+- **Hardened cache loading.** Index caches require a canonical root matching
+  the selected library, an overflow-safe entry count, and relative paths
+  contained inside that root. The library field is locked while indexing and
+  caches are saved against the root actually indexed.
+- **Correct scoring when ORB keypoints exist on only one side.** SSIM and
+  histogram weights are renormalized in that case and final scores stay within
+  0–100%.
+- **API key handling fixes.** Background key preloads can no longer overwrite
+  or resurrect a concurrent save/remove; the key-entry server validates the
+  HTTP status and explicit header on SauceNAO probes; and the startup key
+  sweep runs off the GUI thread so opening the app never stalls on the
+  keychain.
+- **Web-request and UI safety.** Multipart filenames are sanitized against
+  header injection, closing the Welcome dialog with X now exits without
+  showing the main window, and Reveal/Trash/Delete are disabled for web
+  results and while a search or index is running.
 - Added `curl` installers: `install.sh` for Linux and macOS, and `install.ps1`
   for Windows. They resolve the latest release, verify published SHA-256
   checksums, install missing runtime dependencies, and support uninstall and
