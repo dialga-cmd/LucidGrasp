@@ -278,6 +278,10 @@ sudo xargs rm < install_manifest.txt
 
 The curl installer does the same job without a build: `sh install.sh --system` installs under `/usr/local`, and `sh install.sh --system --uninstall` removes exactly the files it recorded.
 
+### Supporting the Project
+
+LucidGrasp is free software under the MIT License: no license key, no trial expiry, no paid tier and no locked features. If it saves you time, you can support development with a voluntary donation on [Ko-fi](https://ko-fi.com/realdialga) (also available from **Help → Support LucidGrasp…**). Donations are optional and do not change the license or grant extra rights. The app shows a dismissible donation reminder after a few days of use; choose "Don't ask again" to silence it, or launch with `--reset-donation-nag` to see it again.
+
 ### Documentation
 
 **Legal**

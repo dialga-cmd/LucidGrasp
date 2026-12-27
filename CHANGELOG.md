@@ -3,6 +3,14 @@
 All notable changes are listed here in reverse chronological order. History
 before 1.2.4 is on the [GitHub Releases](https://github.com/dialga-cmd/LucidGrasp/releases) page.
 
+## [2.1.0] - 2026-12-27
+
+- Added a voluntary donation reminder: **Help → Support LucidGrasp…** and a
+  dismissible nag after a few days of use, linking to the project's Ko-fi page.
+  LucidGrasp remains free under the MIT License with no license keys, trial
+  expiry, or locked features. The reminder can be silenced in the dialog and
+  re-enabled with `--reset-donation-nag`.
+
 ## [2.0.0] - 2026-12-27
 
 - **Exact-match verification for Surface Scan.** Downloaded result images are

@@ -1,5 +1,6 @@
 #include "selftest.h"
 
+#include "app/donation_prompt.h"
 #include "app/key_entry_server.h"
 #include "app/providers.h"
 #include "app/secret_store.h"
@@ -1130,6 +1131,73 @@ int runSelfTest()
         } else {
             std::printf("PASS: shared byte identity and exact-first "
                         "received order\n\n");
+        }
+    }
+
+    std::printf("Case 15 — voluntary donation reminder:\n");
+    {
+        int caseFailures = 0;
+        auto require = [&caseFailures](bool cond, const char* what) {
+            if (!cond) {
+                std::printf("  FAIL: %s\n", what);
+                ++caseFailures;
+            }
+        };
+
+        const qint64 day = 24LL * 60 * 60 * 1000;
+        const qint64 start = 1700000000000LL;
+        QSettings settings(QSettings::IniFormat, QSettings::UserScope,
+                           QStringLiteral("LucidGraspSelfTest"),
+                           QStringLiteral("DonationPrompt"));
+        app::resetDonationPrompt(settings);
+
+        auto state = app::recordLaunch(settings, start);
+        require(state.launches == 1 && state.firstSeenMs == start,
+                "first launch records the start timestamp");
+        require(!app::shouldShowDonationNag(state, start + 10 * day),
+                "a fresh install does not nag immediately");
+
+        for (int i = 0; i < 2; ++i)
+            state = app::recordLaunch(settings, start + (i + 2) * day);
+        require(state.launches == 3
+                    && !app::shouldShowDonationNag(state, start + 6 * day),
+                "no nag before the seven-day grace period");
+        require(app::shouldShowDonationNag(state, start + 8 * day),
+                "the nag is due after the grace period and three launches");
+
+        app::recordNagShown(settings, start + 8 * day);
+        state = app::loadDonationState(settings);
+        require(!app::shouldShowDonationNag(state, start + 20 * day),
+                "the 30-day cooldown suppresses repeats");
+        require(app::shouldShowDonationNag(state, start + 39 * day),
+                "the nag returns after the cooldown");
+
+        // A clock rollback before the first-seen timestamp must not lock out
+        // the reminder or trust future timestamps.
+        state = app::recordLaunch(settings, start - 2 * day);
+        require(state.firstSeenMs == start - 2 * day && state.lastNagMs == 0,
+                "a clock rollback resets future timestamps");
+        require(!app::shouldShowDonationNag(state, start - 2 * day),
+                "clock rollback does not trigger a nag immediately");
+
+        app::setDonationOptedOut(settings, true);
+        state = app::loadDonationState(settings);
+        require(state.optedOut
+                    && !app::shouldShowDonationNag(state, start + 90 * day),
+                "opting out permanently silences the reminder");
+        app::resetDonationPrompt(settings);
+        require(!app::loadDonationState(settings).optedOut
+                    && app::loadDonationState(settings).launches == 0,
+                "--reset-donation-nag clears the opt-out");
+        require(app::donationUrl() == QStringLiteral("https://ko-fi.com/realdialga"),
+                "the donation link matches FUNDING.yml");
+
+        if (caseFailures) {
+            std::printf("FAIL: %d donation check(s) wrong\n\n", caseFailures);
+            ++failures;
+        } else {
+            std::printf("PASS: grace period, cooldown, opt-out and clock "
+                        "rollback\n\n");
         }
     }
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(LucidGrasp VERSION 2.0.0 LANGUAGES CXX)
+project(LucidGrasp VERSION 2.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -29,6 +29,8 @@ set(SOURCES
     src/app/key_entry_page.h
     src/app/surface_scan.h
     src/app/surface_scan.cpp
+    src/app/donation_prompt.h
+    src/app/donation_prompt.cpp
     src/core/cv_matcher.h
     src/core/cv_matcher.cpp
     src/core/features.h

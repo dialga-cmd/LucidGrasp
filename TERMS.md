@@ -23,6 +23,12 @@ purchased, there is no purchase price, no cancellation process, and no refund
 policy is needed or offered. Any copy of LucidGrasp offered for money by a
 third party is not authorized by this project.
 
+Voluntary donations (via the link in **Help → Support LucidGrasp…** or
+[Ko-fi](https://ko-fi.com/realdialga)) are welcome. A donation is a gift, not a
+purchase: it does not change the MIT License, grant any additional rights, or
+remove the free features of the Software. The application may show a dismissible
+reminder about donations, which can be turned off permanently in the dialog.
+
 ## 2. Open source license
 
 The source code of the Software is licensed under the MIT License, reproduced

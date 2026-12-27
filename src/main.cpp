@@ -10,6 +10,7 @@
 #include <QSettings>
 #include <QTextStream>
 
+#include "app/donation_prompt.h"
 #include "core/index.h"
 #include "selftest.h"
 #include "ui/mainwindow.h"
@@ -32,7 +33,9 @@ void printUsage()
         "      build a synthetic corpus and verify ranking\n"
         "  LucidGrasp --reset-legal-agreement\n"
         "      clear the stored first-run agreement; the Welcome\n"
-        "      dialog is shown again and must be agreed to enter\n");
+        "      dialog is shown again and must be agreed to enter\n"
+        "  LucidGrasp --reset-donation-nag\n"
+        "      re-enable the optional donation reminder\n");
 }
 
 int runCli(const QStringList& args)
@@ -174,6 +177,13 @@ int main(int argc, char* argv[])
         agreement.sync();
     }
 
+    if (args.contains(QLatin1String("--reset-donation-nag"))) {
+        QSettings settings(QSettings::IniFormat, QSettings::UserScope,
+                           QCoreApplication::organizationName(),
+                           QCoreApplication::applicationName());
+        app::resetDonationPrompt(settings);
+    }
+
     if (args.contains(QLatin1String("--selftest"))) {
         QCoreApplication app(argc, argv);
         return runSelfTest() == 0 ? 0 : 1;
@@ -197,5 +207,6 @@ int main(int argc, char* argv[])
     if (!window.showWelcomeDialog())
         return 0;
     window.show();
+    window.maybeShowDonationNag();
     return app.exec();
 }

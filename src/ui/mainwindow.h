@@ -41,6 +41,8 @@ public:
     // Returns true when the legal agreement is in place (or was just given);
     // false means the user closed the Welcome dialog to exit.
     bool showWelcomeDialog();
+    // Called once on GUI startup; shows the voluntary donation reminder when due.
+    void maybeShowDonationNag();
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -106,6 +108,7 @@ private:
     void showUpdateDialog(const QString &tag, const QString &url,
                           const QString &notes);
     void showAboutDialog();
+    void showDonationDialog();
     void showPrivacyDialog();
     void showLegalNoticesDialog();
     void openExternal(const QString& url);

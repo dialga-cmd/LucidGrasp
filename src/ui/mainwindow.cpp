@@ -2,6 +2,7 @@
 
 #include "ui/key_entry_dialog.h"
 #include "ui/file_actions.h"
+#include "app/donation_prompt.h"
 #include "app/providers.h"
 #include "app/surface_scan.h"
 
@@ -11,6 +12,7 @@
 #include <QCloseEvent>
 #include <QColor>
 #include <QCursor>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -896,6 +898,10 @@ void MainWindow::buildMenus() {
     openExternal(QStringLiteral("https://github.com/" LUCIDGRASP_REPO));
   });
 
+  QAction *donateAction = help->addAction(tr("&Support LucidGrasp…"));
+  connect(donateAction, &QAction::triggered, this,
+          &MainWindow::showDonationDialog);
+
   help->addSeparator();
 
   QAction *privacyAction = help->addAction(tr("&Privacy Policy..."));
@@ -935,11 +941,80 @@ void MainWindow::showAboutDialog() {
          "Local image search. Index a folder, hand it an image, and it finds "
          "every visually similar file — all on your own machine.<br><br>"
          "Project: %2<br>"
+         "Support: %4<br>"
          "Contact: %3<br><br>"
-         "Licensed under the MIT License.")
+         "Free software — licensed under the MIT License.")
           .arg(QStringLiteral(LUCIDGRASP_VERSION),
                QStringLiteral("https://github.com/" LUCIDGRASP_REPO),
-               QStringLiteral("adityaraj1234@duck.com")));
+               QStringLiteral("adityaraj1234@duck.com"),
+               app::donationUrl()));
+}
+
+void MainWindow::maybeShowDonationNag() {
+  const qint64 now = QDateTime::currentMSecsSinceEpoch();
+  QSettings settings(QSettings::IniFormat, QSettings::UserScope,
+                     QCoreApplication::organizationName(),
+                     QCoreApplication::applicationName());
+  const app::DonationState state = app::recordLaunch(settings, now);
+  if (app::shouldShowDonationNag(state, now)) {
+    app::recordNagShown(settings, now);
+    showDonationDialog();
+  }
+}
+
+void MainWindow::showDonationDialog() {
+  auto *dialog = new QDialog(this);
+  dialog->setWindowTitle(tr("Support LucidGrasp"));
+  dialog->setModal(true);
+  dialog->resize(480, 240);
+
+  auto *layout = new QVBoxLayout(dialog);
+  auto *text = new QLabel(
+      tr("<b>LucidGrasp is free — no license key, no trial expiry, and no "
+         "locked features.</b><br><br>"
+         "If it saves you time, you can support development with a voluntary "
+         "donation on Ko-fi. Donations are optional and do not change the MIT "
+         "License or grant any extra rights."),
+      dialog);
+  text->setWordWrap(true);
+  layout->addWidget(text);
+
+  const QString url = app::donationUrl();
+  auto *link = new QLabel(
+      QStringLiteral("<a href=\"%1\">%1</a>").arg(url), dialog);
+  link->setOpenExternalLinks(true);
+  link->setTextInteractionFlags(Qt::TextBrowserInteraction);
+  layout->addWidget(link);
+  layout->addStretch(1);
+
+  auto *buttons = new QHBoxLayout;
+  auto *donate = new QPushButton(tr("&Donate on Ko-fi"), dialog);
+  donate->setDefault(true);
+  auto *later = new QPushButton(tr("&Remind me later"), dialog);
+  auto *never = new QPushButton(tr("Don't &ask again"), dialog);
+  buttons->addWidget(donate);
+  buttons->addWidget(later);
+  buttons->addWidget(never);
+  layout->addLayout(buttons);
+
+  connect(donate, &QPushButton::clicked, dialog, [this, dialog, url] {
+    QSettings settings(QSettings::IniFormat, QSettings::UserScope,
+                       QCoreApplication::organizationName(),
+                       QCoreApplication::applicationName());
+    app::setDonationOptedOut(settings, true);
+    openExternal(url);
+    dialog->accept();
+  });
+  connect(later, &QPushButton::clicked, dialog, &QDialog::reject);
+  connect(never, &QPushButton::clicked, dialog, [dialog] {
+    QSettings settings(QSettings::IniFormat, QSettings::UserScope,
+                       QCoreApplication::organizationName(),
+                       QCoreApplication::applicationName());
+    app::setDonationOptedOut(settings, true);
+    dialog->reject();
+  });
+  connect(dialog, &QDialog::finished, dialog, &QObject::deleteLater);
+  dialog->exec();
 }
 
 bool MainWindow::showWelcomeDialog() {

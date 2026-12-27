@@ -1,6 +1,6 @@
 [Setup]
 AppName=LucidGrasp
-AppVersion=2.0.0
+AppVersion=2.1.0
 AppPublisher=dialga-cmd
 AppPublisherURL=https://github.com/dialga-cmd
 AppSupportURL=https://github.com/dialga-cmd/LucidGrasp/issues
