@@ -189,6 +189,11 @@ void SecretStore::cacheForget(const QString& providerId) const
 
 SecretStore::~SecretStore()
 {
+    cancelPreload();
+}
+
+void SecretStore::cancelPreload()
+{
     preloadCancelled_.store(true);
     if (preloadThread_.joinable())
         preloadThread_.join();
@@ -213,7 +218,7 @@ void SecretStore::preloadAsync(std::function<void()> onComplete)
             const StoredSecret secret = resolvePersistent(provider.id);
             cacheStoreIfUnchanged(provider.id, secret, generation);
         }
-        if (onComplete)
+        if (onComplete && !preloadCancelled_.load())
             onComplete();
     });
 }

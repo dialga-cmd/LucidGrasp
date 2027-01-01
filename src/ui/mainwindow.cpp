@@ -776,6 +776,7 @@ MainWindow::MainWindow(QWidget *parent)
 
 MainWindow::~MainWindow() {
   cancel_ = true;
+  secrets_.cancelPreload();
   if (worker_.joinable())
     worker_.join();
   if (searchWorker_.joinable())

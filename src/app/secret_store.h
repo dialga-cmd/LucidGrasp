@@ -108,6 +108,9 @@ public:
     // worker thread once the sweep finishes, so callers can marshal it back
     // onto the GUI thread to refresh dependent state.
     void preloadAsync(std::function<void()> onComplete = {});
+    // Aborts an in-flight preload and joins its thread. Call before destroying
+    // an owner whose state the onComplete callback might reference.
+    void cancelPreload();
 
 private:
     bool iniSave(const QString& providerId, const QString& key);
