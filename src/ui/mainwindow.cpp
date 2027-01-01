@@ -1200,8 +1200,13 @@ void MainWindow::setSurfaceMode(bool on) {
   }
 
   results_->clear();
-  stats_->setText(on ? QStringLiteral("Pick a query image, then Search the web.")
-                    : QStringLiteral("No library indexed."));
+  progress_->setRange(0, 100);
+  progress_->setValue(0);
+  stats_->setText(
+      on ? QStringLiteral("Pick a query image, then Search the web.")
+         : (index_.empty()
+                ? QStringLiteral("No library indexed.")
+                : QStringLiteral("Ready — %1 images indexed.").arg(index_.size())));
   updateActions();
 }
 
@@ -1379,6 +1384,8 @@ void MainWindow::onSurfaceScanFinished(const QString& error) {
   if (searchWorker_.joinable())
     searchWorker_.join();
 
+  progress_->setRange(0, 100);
+  progress_->setValue(0);
   const bool wasCancelled = cancel_.load();
   searching_ = false;
   cancel_ = false;
@@ -1585,17 +1592,22 @@ void MainWindow::startIndex() {
   worker_ = std::thread([this, root] {
     std::unique_ptr<core::ImageIndex> idx;
     bool ok = false;
+    bool cancelled = false;
     QString error;
     try {
       idx = std::make_unique<core::ImageIndex>();
-      ok = idx->build(root, [this](const core::BuildProgress &p) {
+      ok = idx->build(root, [this, &cancelled](const core::BuildProgress &p) {
         QMetaObject::invokeMethod(
             this,
             [this, done = p.done, total = p.total, cur = p.current] {
               onIndexProgress(done, total, cur);
             },
             Qt::QueuedConnection);
-        return !cancel_.load();
+        if (cancel_.load()) {
+          cancelled = true;
+          return false;
+        }
+        return true;
       });
     } catch (const std::exception &e) {
       ok = false;
@@ -1607,14 +1619,16 @@ void MainWindow::startIndex() {
 
     QMetaObject::invokeMethod(
         this,
-        [this, ok, error, idx = std::move(idx)]() mutable {
-          onIndexFinished(ok, std::move(idx), error);
+        [this, ok, cancelled, error, idx = std::move(idx)]() mutable {
+          onIndexFinished(ok, cancelled, std::move(idx), error);
         },
         Qt::QueuedConnection);
   });
 }
 
 void MainWindow::onIndexProgress(int done, int total, const QString &current) {
+  if (!indexing_)
+    return;
   if (total <= 0) {
     progress_->setRange(0, 0);
     stats_->setText(QStringLiteral("Scanning for images…\n%1").arg(current));
@@ -1628,12 +1642,14 @@ void MainWindow::onIndexProgress(int done, int total, const QString &current) {
                       .arg(QFileInfo(current).fileName()));
 }
 
-void MainWindow::onIndexFinished(bool ok,
+void MainWindow::onIndexFinished(bool ok, bool cancelled,
                                  std::unique_ptr<core::ImageIndex> index,
                                  const QString &error) {
   if (worker_.joinable())
     worker_.join();
 
+  progress_->setRange(0, 100);
+  progress_->setValue(0);
   indexBtn_->setText(QStringLiteral("Index Library"));
   indexBtn_->setToolTip(QString());
   indexing_ = false;
@@ -1645,9 +1661,16 @@ void MainWindow::onIndexFinished(bool ok,
     return;
   }
 
-  if (!ok || cancel_ || !index) {
+  if (cancelled) {
     stats_->setText(QStringLiteral("Indexing cancelled."));
     statusBar()->showMessage(QStringLiteral("Indexing cancelled"), 4000);
+    setBusy(false);
+    return;
+  }
+
+  if (!ok || !index) {
+    stats_->setText(QStringLiteral("Indexing failed: library folder could not be read."));
+    statusBar()->showMessage(QStringLiteral("Indexing failed"), 4000);
     setBusy(false);
     return;
   }

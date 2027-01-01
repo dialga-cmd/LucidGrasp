@@ -73,7 +73,8 @@ private slots:
 private:
     void tryLoadIndex(const QString& dir);
     void onIndexProgress(int done, int total, const QString& current);
-    void onIndexFinished(bool ok, std::unique_ptr<core::ImageIndex> index,
+    void onIndexFinished(bool ok, bool cancelled,
+                         std::unique_ptr<core::ImageIndex> index,
                          const QString& error);
     void onSearchProgress(int done, int total);
     void onSearchFinished(bool ok, std::vector<core::SearchResult> results,
