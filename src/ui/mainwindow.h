@@ -154,6 +154,7 @@ private:
     // True when the left panel is collapsed to the query-image + search form.
     bool surfaceMode_ = false;
     bool updateCheckManual_ = false;
+    bool updateCheckManualPending_ = false;
 
     bool darkMode_ = false;
 

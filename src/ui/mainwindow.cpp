@@ -828,6 +828,10 @@ void MainWindow::buildMenus() {
   QAction *checkAction = updatesMenu->addAction(tr("&Check for Updates..."));
   checkAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+U")));
   connect(checkAction, &QAction::triggered, this, [this] {
+    if (updates_->isChecking()) {
+      updateCheckManualPending_ = true;
+      return;
+    }
     updateCheckManual_ = true;
     updates_->checkNow();
   });
@@ -1488,11 +1492,15 @@ void MainWindow::onUpdateCheckFinished(app::CheckOutcome outcome) {
   const bool wasManual = updateCheckManual_;
   updateCheckManual_ = false;
 
-  if (outcome != app::CheckOutcome::UpToDate &&
-      outcome != app::CheckOutcome::Unreachable)
-    return;
+  // A manual click during a startup check is deferred until a real manual
+  // check can start, rather than being consumed by the in-flight startup run.
+  if (updateCheckManualPending_) {
+    updateCheckManualPending_ = false;
+    updateCheckManual_ = true;
+    updates_->checkNow();
+  }
 
-  if (!wasManual)
+  if (outcome == app::CheckOutcome::UpdateAvailable || !wasManual)
     return;
 
   if (outcome == app::CheckOutcome::UpToDate)
@@ -2025,6 +2033,7 @@ void MainWindow::viewFullscreen() {
     return;
 
   auto *dialog = new QDialog(nullptr);
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle(QStringLiteral("LucidGrasp — result"));
   dialog->setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
   auto *layout = new QVBoxLayout(dialog);
