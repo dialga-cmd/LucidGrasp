@@ -768,8 +768,14 @@ void KeyEntryServer::handleSync(QTcpSocket* socket, const QByteArray& body)
         const QString id = value.toString();
         if (!providerById(id))
             continue;
-        store_->remove(id);
-        changed = true;
+        if (store_->remove(id)) {
+            changed = true;
+        } else {
+            failed.append(QJsonObject{
+                {QStringLiteral("id"), id},
+                {QStringLiteral("message"),
+                 QStringLiteral("Could not remove the key.")}});
+        }
     }
 
     if (changed)
@@ -790,7 +796,11 @@ void KeyEntryServer::handleRemove(QTcpSocket* socket, const QByteArray& body)
                      errorJson(QStringLiteral("Unknown provider.")));
         return;
     }
-    store_->remove(id);
+    if (!store_->remove(id)) {
+        sendResponse(socket, 200, QByteArrayLiteral("application/json"),
+                     errorJson(QStringLiteral("Could not remove the key.")));
+        return;
+    }
     emit keysChanged();
     sendResponse(socket, 200, QByteArrayLiteral("application/json"),
                  jsonBytes(QJsonObject{{QStringLiteral("ok"), true}}));

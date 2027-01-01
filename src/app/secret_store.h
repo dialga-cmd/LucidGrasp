@@ -117,6 +117,10 @@ private:
     bool keychainSave(const QString& providerId, const QString& key);
     bool keychainLoad(const QString& providerId, QString* out) const;
     bool keychainRemove(const QString& providerId);
+    // Removes a keychain entry if present; true when none remains. Used both
+    // by remove() and when falling back to the INI layer so a stale keychain
+    // value can never shadow a newer INI value on a later cache miss.
+    bool keychainClearIfPresent(const QString& providerId);
 
     QString iniPath_;
     bool keychainEnabled_ = true;

@@ -228,15 +228,20 @@ bool SecretStore::save(const QString& providerId, const QString& key)
     // Whatever layer takes it, the cache is updated here rather than being
     // invalidated: re-resolving would put a helper-program round trip straight
     // back onto the GUI thread that this cache exists to keep clear.
-    if (keychainEnabled_ && keychainAvailable()
-        && keychainSave(providerId, key)) {
-        {
-            QMutexLocker lock(&cacheMutex_);
-            mutationGeneration_.fetch_add(1, std::memory_order_acq_rel);
-            cache_.insert(providerId,
-                          StoredSecret{key, SecretBackend::Keychain});
+    if (keychainEnabled_ && keychainAvailable()) {
+        if (keychainSave(providerId, key)) {
+            {
+                QMutexLocker lock(&cacheMutex_);
+                mutationGeneration_.fetch_add(1, std::memory_order_acq_rel);
+                cache_.insert(providerId,
+                              StoredSecret{key, SecretBackend::Keychain});
+            }
+            return true;
         }
-        return true;
+        // A failed keychain write must not leave an older keychain entry to
+        // resurrect on the next cache miss and shadow the INI value.
+        if (!keychainClearIfPresent(providerId))
+            return false;
     }
 
     if (!iniSave(providerId, key))
@@ -254,16 +259,25 @@ bool SecretStore::remove(const QString& providerId)
     if (providerId.isEmpty())
         return false;
 
-    if (keychainEnabled_ && keychainAvailable())
-        keychainRemove(providerId);  // best effort; the file layer still runs
-
-    const bool removed = iniRemove(providerId);
+    const bool keychainOk = !(keychainEnabled_ && keychainAvailable()) ||
+                            keychainClearIfPresent(providerId);
+    const bool removed = iniRemove(providerId) && keychainOk;
     {
         QMutexLocker lock(&cacheMutex_);
         mutationGeneration_.fetch_add(1, std::memory_order_acq_rel);
         cache_.remove(providerId);
     }
     return removed;
+}
+
+bool SecretStore::keychainClearIfPresent(const QString& providerId)
+{
+    if (keychainRemove(providerId))
+        return true;
+    // On some platforms clearing a missing item fails; only accept that when a
+    // lookup positively confirms nothing is left in the keychain.
+    QString remaining;
+    return keychainLoad(providerId, &remaining) && remaining.isEmpty();
 }
 
 // --- INI fallback ----------------------------------------------------------
