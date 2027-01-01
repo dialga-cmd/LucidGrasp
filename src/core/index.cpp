@@ -331,8 +331,11 @@ bool ImageIndex::load(const QString &filePath) {
     return false;
   }
   // The cache stores absolute paths resolved against this root; never trust a
-  // root that is not canonical or a library path that has since been replaced.
-  if (loadedRoot.isEmpty() || loadedRoot != resolveRoot(loadedRoot)) {
+  // root that is not canonical or a library path that has since been deleted.
+  const QString canonicalLoadedRoot =
+      QFileInfo(loadedRoot).canonicalFilePath();
+  if (loadedRoot.isEmpty() || canonicalLoadedRoot.isEmpty() ||
+      loadedRoot != canonicalLoadedRoot) {
     clear();
     return false;
   }

@@ -1117,6 +1117,21 @@ int runSelfTest()
                     == QStringLiteral("upload.png"),
                 "an empty filename must fall back to upload.png");
 
+        // A deleted library root must invalidate the cache rather than leave a
+        // stale index that points at a directory which no longer exists.
+        {
+            const QString gone = base + QStringLiteral("/gone_library");
+            QDir().mkpath(gone);
+            core::ImageIndex goneIndex;
+            require(goneIndex.build(gone) && goneIndex.save(gone + QStringLiteral("/cache.bin")),
+                    "could not save cache for the deleted-root check");
+            require(QDir(gone).removeRecursively(), "could not remove library root");
+            core::ImageIndex reloaded;
+            require(!reloaded.load(gone + QStringLiteral("/cache.bin")) &&
+                        reloaded.empty(),
+                    "a cache whose root has been deleted must be refused");
+        }
+
         if (caseFailures) {
             std::printf("FAIL: %d regression check(s) wrong\n\n", caseFailures);
             ++failures;
