@@ -61,6 +61,9 @@ KeyEntryDialog::KeyEntryDialog(app::KeyEntryServer* server, QWidget* parent)
     connect(primary_, &QPushButton::clicked, this, &KeyEntryDialog::onPrimary);
     connect(secondary_, &QPushButton::clicked, this, &KeyEntryDialog::onSecondary);
 
+    startTimer_.setSingleShot(true);
+    connect(&startTimer_, &QTimer::timeout, this, &KeyEntryDialog::startNow);
+
     showPermission();
 }
 
@@ -78,6 +81,7 @@ void KeyEntryDialog::prompt()
 
 void KeyEntryDialog::showPermission()
 {
+    startTimer_.stop();
     state_ = State::Permission;
     heading_->setText(tr("Start the local key page?"));
     body_->setText(
@@ -108,6 +112,10 @@ void KeyEntryDialog::showStarting()
 
 void KeyEntryDialog::startNow()
 {
+    startTimer_.stop();
+    if (state_ != State::Starting || !isVisible())
+        return;
+
     QString error;
     if (!server_->start(&error)) {
         showError(error);
@@ -119,6 +127,7 @@ void KeyEntryDialog::startNow()
 
 void KeyEntryDialog::showRunning()
 {
+    startTimer_.stop();
     state_ = State::Running;
     heading_->setText(tr("Key page is ready"));
     body_->setText(
@@ -137,6 +146,7 @@ void KeyEntryDialog::showRunning()
 
 void KeyEntryDialog::showError(const QString& message)
 {
+    startTimer_.stop();
     state_ = State::Error;
     heading_->setText(tr("Could not start the local server"));
     body_->setText(message.isEmpty()
@@ -162,7 +172,7 @@ void KeyEntryDialog::onPrimary()
         // Let the "Starting…" state paint before doing the work, so the user
         // gets feedback even though binding a port is nearly instant.
         showStarting();
-        QTimer::singleShot(250, this, &KeyEntryDialog::startNow);
+        startTimer_.start(250);
         break;
     case State::Running:
         openBrowser();

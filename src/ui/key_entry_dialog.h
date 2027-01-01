@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDialog>
+#include <QTimer>
 
 class QLabel;
 class QProgressBar;
@@ -47,4 +48,8 @@ private:
     QProgressBar* progress_ = nullptr;
     QPushButton* primary_ = nullptr;
     QPushButton* secondary_ = nullptr;
+    // Delayed start so the "Starting…" state paints first. Stopped whenever
+    // the dialog leaves Starting so hiding/cancelling cannot start the server
+    // or open the browser later.
+    QTimer startTimer_;
 };
