@@ -914,6 +914,15 @@ int runSelfTest()
                 "a mismatched port should be refused");
         require(!app::KeyEntryServer::hostIsLoopback(QByteArray(), 5000),
                 "an empty host should be refused");
+        require(!app::KeyEntryServer::hostIsLoopback(
+                    QByteArrayLiteral("127.0.0.1:notaport"), 5000),
+                "a non-numeric loopback port should be refused");
+        require(!app::KeyEntryServer::hostIsLoopback(
+                    QByteArrayLiteral("[::1]:notaport"), 5000),
+                "a non-numeric IPv6 loopback port should be refused");
+        require(app::KeyEntryServer::hostIsLoopback(
+                    QByteArrayLiteral("[::1]:5000"), 5000),
+                "IPv6 loopback with our port should be allowed");
 
         if (caseFailures) {
             std::printf("FAIL: %d surface-scan check(s) wrong\n\n", caseFailures);

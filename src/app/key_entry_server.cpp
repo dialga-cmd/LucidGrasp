@@ -443,20 +443,40 @@ void KeyEntryServer::onReadyRead(QTcpSocket* socket)
     }
 
     int contentLength = 0;
+    bool haveContentLength = false;
+    bool badContentLength = false;
     const QList<QByteArray> lines = buffer.left(headerEnd).split('\n');
     for (int i = 1; i < lines.size(); ++i) {
         const QByteArray line = lines.at(i).trimmed();
         const int colon = line.indexOf(':');
         if (colon <= 0)
             continue;
-        if (line.left(colon).trimmed().toLower() == QByteArrayLiteral("content-length"))
-            contentLength = line.mid(colon + 1).trimmed().toInt();
+        if (line.left(colon).trimmed().toLower() ==
+            QByteArrayLiteral("content-length")) {
+            if (haveContentLength) {
+                badContentLength = true;
+                break;
+            }
+            bool ok = false;
+            contentLength = line.mid(colon + 1).trimmed().toInt(&ok);
+            if (!ok || contentLength < 0) {
+                badContentLength = true;
+                break;
+            }
+            haveContentLength = true;
+        }
     }
 
-    if (contentLength < 0 || contentLength > kMaxBody) {
-        // Oversized or malformed Content-Length: the request is refused on its
-        // declared size, not on what actually turned up, and the buffer goes
-        // with it so the remainder cannot be reinterpreted.
+    if (badContentLength) {
+        buffer.clear();
+        sendResponse(socket, 400, QByteArrayLiteral("text/plain"),
+                     QByteArrayLiteral("malformed Content-Length"));
+        return;
+    }
+    if (contentLength > kMaxBody) {
+        // Oversized Content-Length: the request is refused on its declared
+        // size, not on what actually turned up, and the buffer goes with it so
+        // the remainder cannot be reinterpreted.
         buffer.clear();
         sendResponse(socket, 413, QByteArrayLiteral("text/plain"),
                      QByteArrayLiteral("request too large"));
@@ -913,15 +933,22 @@ bool KeyEntryServer::hostIsLoopback(const QByteArray& host, quint16 port)
             return false;
         const QByteArray literal = name.mid(1, close - 1);
         name = name.mid(close + 1);
-        if (name.startsWith(':'))
-            hostPort = name.mid(1).toUShort();
+        if (name.startsWith(':')) {
+            bool ok = false;
+            hostPort = name.mid(1).toUShort(&ok);
+            if (!ok)
+                return false;
+        }
         return literal == QByteArrayLiteral("::1")
                && (hostPort == 0 || hostPort == port);
     }
 
     const int colon = name.lastIndexOf(':');
     if (colon >= 0) {
-        hostPort = name.mid(colon + 1).toUShort();
+        bool ok = false;
+        hostPort = name.mid(colon + 1).toUShort(&ok);
+        if (!ok)
+            return false;
         name = name.left(colon);
     }
 
