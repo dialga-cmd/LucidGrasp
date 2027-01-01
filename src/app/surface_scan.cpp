@@ -65,6 +65,10 @@ constexpr int kMaxResultsPerProvider = 24;
 constexpr int kThumbnailPx = 128;
 // SerpApi's Image API rejects anything over 500 KB, so target a little below.
 constexpr int kSerpApiUploadLimit = 480 * 1024;
+// Hard caps on remote responses so a hostile or broken provider cannot exhaust
+// the worker thread's memory before the transfer deadline hits.
+constexpr qint64 kMaxResponseBytes = 16 * 1024 * 1024;
+constexpr qint64 kMaxThumbnailBytes = 8 * 1024 * 1024;
 
 QString agentString()
 {
@@ -158,10 +162,15 @@ QByteArray thumbnailFromBytes(const QByteArray& raw, int maxSize = kThumbnailPx)
     input.open(QIODevice::ReadOnly);
     QImageReader reader(&input);
     reader.setAutoTransform(true);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 4, 0)
+    reader.setAllocationLimit(4 * 1024 * 1024);
+#endif
     const QSize native = reader.size();
     if (native.isValid() && !native.isEmpty())
         reader.setScaledSize(
             native.scaled(QSize(maxSize, maxSize), Qt::KeepAspectRatio));
+    else
+        reader.setScaledSize(QSize(maxSize, maxSize));
     QImage img = reader.read();
     if (img.isNull())
         return QByteArray();
@@ -239,6 +248,7 @@ HttpOutcome performRequest(QNetworkAccessManager& net, QNetworkRequest request,
     deadline.setSingleShot(true);
     bool timedOut = false;
     bool cancelled = false;
+    bool tooLarge = false;
     QObject::connect(&deadline, &QTimer::timeout, &loop, [&] {
         timedOut = true;
         loop.quit();
@@ -261,13 +271,20 @@ HttpOutcome performRequest(QNetworkAccessManager& net, QNetworkRequest request,
                                : net.post(request, body);
     QObject::connect(reply, &QNetworkReply::finished, &loop,
                      [&loop] { loop.quit(); });
+    QObject::connect(reply, &QNetworkReply::downloadProgress, &loop,
+                     [&](qint64 received, qint64) {
+                         if (received > kMaxResponseBytes) {
+                             tooLarge = true;
+                             loop.quit();
+                         }
+                     });
     loop.exec();
     deadline.stop();
     cancelPoll.stop();
 
     outcome.timedOut = timedOut;
     outcome.cancelled = cancelled;
-    if ((timedOut || cancelled) && reply->isRunning())
+    if ((timedOut || cancelled || tooLarge) && reply->isRunning())
         reply->abort();
     outcome.body = reply->readAll();
     outcome.status =
@@ -302,6 +319,7 @@ QByteArray fetchBytes(QNetworkAccessManager& net, const QString& url,
     deadline.setSingleShot(true);
     bool timedOut = false;
     bool cancelled = false;
+    bool tooLarge = false;
     QObject::connect(&deadline, &QTimer::timeout, &loop, [&] {
         timedOut = true;
         loop.quit();
@@ -322,13 +340,20 @@ QByteArray fetchBytes(QNetworkAccessManager& net, const QString& url,
     QNetworkReply* reply = net.get(request);
     QObject::connect(reply, &QNetworkReply::finished, &loop,
                      [&loop] { loop.quit(); });
+    QObject::connect(reply, &QNetworkReply::downloadProgress, &loop,
+                     [&](qint64 received, qint64) {
+                         if (received > kMaxThumbnailBytes) {
+                             tooLarge = true;
+                             loop.quit();
+                         }
+                     });
     loop.exec();
     deadline.stop();
     cancelPoll.stop();
 
-    if ((timedOut || cancelled) && reply->isRunning())
+    if ((timedOut || cancelled || tooLarge) && reply->isRunning())
         reply->abort();
-    const bool ok = !cancelled && !timedOut &&
+    const bool ok = !cancelled && !timedOut && !tooLarge &&
                     reply->error() == QNetworkReply::NoError;
     const QByteArray bytes = ok ? reply->readAll() : QByteArray();
     reply->deleteLater();
