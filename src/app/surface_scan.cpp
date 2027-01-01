@@ -30,11 +30,14 @@ QString SurfaceScan::sanitizeMultipartFilename(const QString& path)
     QString fileName = QFileInfo(path).fileName();
     if (fileName.isEmpty())
         fileName = QStringLiteral("upload.png");
-    // The name goes into a quoted MIME header verbatim; strip line breaks and
-    // quotes so a crafted filename cannot inject headers or multipart parts.
+    // The name goes into a quoted MIME header verbatim; strip control
+    // characters, quotes, and backslashes so a crafted filename cannot inject
+    // headers, escape quoting with a trailing backslash, or break multipart
+    // parts.
     for (QChar &c : fileName) {
-        if (c == QLatin1Char('\r') || c == QLatin1Char('\n') ||
-            c == QLatin1Char('"'))
+        const ushort code = c.unicode();
+        if (code < 0x20 || code == 0x7F || c == QLatin1Char('"') ||
+            c == QLatin1Char('\\'))
             c = QLatin1Char('_');
     }
     return fileName;

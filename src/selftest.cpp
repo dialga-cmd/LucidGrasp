@@ -1100,6 +1100,10 @@ int runSelfTest()
                     QStringLiteral("/tmp/a\r\nX-Injected: yes\".png"))
                     == QStringLiteral("a__X-Injected: yes_.png"),
                 "CR, LF and quotes must be stripped from multipart filenames");
+        require(app::SurfaceScan::sanitizeMultipartFilename(
+                    QStringLiteral("/tmp/escape\\\".png"))
+                    == QStringLiteral("escape__.png"),
+                "trailing backslashes and quotes must not break MIME quoting");
         require(app::SurfaceScan::sanitizeMultipartFilename(QStringLiteral("/tmp/"))
                     == QStringLiteral("upload.png"),
                 "an empty filename must fall back to upload.png");
