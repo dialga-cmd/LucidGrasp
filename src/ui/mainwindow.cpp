@@ -1921,6 +1921,16 @@ void MainWindow::trashResult() {
   const QString path = item->data(Qt::UserRole).toString();
   const QString name = QFileInfo(path).fileName();
 
+  // Never act on a path that resolves outside the indexed library, even if a
+  // result entry was replaced by a symlink after the search finished.
+  if (!core::isPathWithinRoot(index_.root(), path)) {
+    QMessageBox::warning(this, QStringLiteral("Cannot delete"),
+                         QStringLiteral("This file is outside the indexed "
+                                        "library and will not be moved to the "
+                                        "trash."));
+    return;
+  }
+
   const auto answer = QMessageBox::question(
       this, QStringLiteral("Move to trash"),
       QStringLiteral("Move this file to the trash?\n\n%1").arg(name),

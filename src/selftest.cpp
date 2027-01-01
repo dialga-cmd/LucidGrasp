@@ -23,6 +23,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QLinearGradient>
 #include <QPainter>
@@ -974,6 +975,52 @@ int runSelfTest()
         require(safeIndex.load(safe) && safeIndex.size() == 1
                     && safeIndex.root() == tlibRoot,
                 "a safe relative cache entry must still load");
+
+#ifdef Q_OS_UNIX
+        // H1 (symlink escape): indexing, cache loading, search, and Trash must
+        // never resolve a symlink that points outside the chosen library.
+        const QString outside = base + QStringLiteral("/outside");
+        QDir().mkpath(outside);
+        const QString secret = outside + QStringLiteral("/secret.png");
+        require(QFile::copy(tlib + QStringLiteral("/original.png"), secret),
+                "could not create outside fixture");
+        const QString linkDir = tlib + QStringLiteral("/link_out");
+        const QString insideLink = tlib + QStringLiteral("/inside_link.png");
+        QFile::remove(linkDir);
+        QFile::remove(insideLink);
+        require(QFile::link(outside, linkDir) &&
+                    QFile::link(tlib + QStringLiteral("/original.png"), insideLink),
+                "could not create symlink fixtures");
+
+        const QString symlinkEscape = base + QStringLiteral("/symlink_escape.bin");
+        const QString symRel = QStringLiteral("link_out/secret.png");
+        require(writeCache(symlinkEscape, tlibRoot, 1, &symRel),
+                "could not write symlink cache fixture");
+        require(!bad.load(symlinkEscape) && bad.empty(),
+                "a cache entry escaping via symlink must be refused");
+        require(!core::isPathWithinRoot(tlib, linkDir + QStringLiteral("/secret.png")),
+                "isPathWithinRoot must reject symlink escapes");
+        require(core::isPathWithinRoot(tlib, insideLink),
+                "isPathWithinRoot must accept symlinks inside the library");
+
+        core::ImageIndex symIndex;
+        std::vector<core::SearchResult> symResults;
+        require(symIndex.build(tlib) &&
+                    symIndex.searchFile(tlib + QStringLiteral("/original.png"),
+                                        0.0, symResults),
+                "could not build and search a library with symlinks");
+        bool escaped = false;
+        bool benignFound = false;
+        for (const auto& r : symResults) {
+            if (r.relPath.startsWith(QStringLiteral("link_out/")) ||
+                !core::isPathWithinRoot(tlib, r.absPath))
+                escaped = true;
+            if (r.relPath == QLatin1String("inside_link.png"))
+                benignFound = true;
+        }
+        require(!escaped, "an outside symlink must never be indexed or searched");
+        require(benignFound, "a symlink resolving inside the library must work");
+#endif
 
         // H2: when ORB descriptors exist on only one side, SSIM+hist must be
         // renormalized instead of capping a near-identical pair at 0.65.

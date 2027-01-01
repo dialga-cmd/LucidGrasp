@@ -74,9 +74,37 @@ bool isSystemPath(const QString &path)
 #endif
 }
 
+Qt::CaseSensitivity pathCaseSensitivity()
+{
+#ifdef Q_OS_WIN
+  return Qt::CaseInsensitive;
+#else
+  return Qt::CaseSensitive;
+#endif
+}
+
+// Both arguments must already be canonical/absolute paths. Never accepts the
+// root itself, only something strictly beneath it.
+bool isWithinCanonicalRoot(const QString &canonicalRoot,
+                           const QString &canonicalPath)
+{
+  if (canonicalRoot.isEmpty() || canonicalPath.isEmpty())
+    return false;
+  const QString root = QDir::cleanPath(canonicalRoot);
+  const QString path = QDir::cleanPath(canonicalPath);
+  const QString prefix = root.endsWith(QLatin1Char('/'))
+                             ? root
+                             : root + QLatin1Char('/');
+  return path.startsWith(prefix, pathCaseSensitivity());
+}
+
 bool collectImages(const QString &startDir, QStringList &out,
                    const std::function<bool(int)> &keepGoing)
 {
+  const QString canonicalRoot = QFileInfo(startDir).canonicalFilePath();
+  if (canonicalRoot.isEmpty())
+    return true;
+
   QSet<QString> visitedSymlinks;
   QStack<QPair<QString, int>> pending;
   pending.push({startDir, 0});
@@ -96,18 +124,23 @@ bool collectImages(const QString &startDir, QStringList &out,
                                     QDir::Hidden | QDir::System,
                                 QDir::Name);
     for (const QFileInfo &fi : entries) {
+      const QString canonical = fi.canonicalFilePath();
+      // Symlinked directories and files must resolve inside the library root;
+      // otherwise indexing could index (and later Trash could delete) files
+      // the user never selected.
+      const bool insideRoot =
+          !canonical.isEmpty() && isWithinCanonicalRoot(canonicalRoot, canonical);
       if (fi.isDir()) {
-        const QString canonical = fi.canonicalFilePath();
-        const bool isLinkOrJunction = !canonical.isEmpty() && canonical != fi.absoluteFilePath();
-        if ((systemDirNames().contains(fi.fileName().toLower()) ||
-             isLinkOrJunction) &&
-            isSystemPath(canonical)) {
+        const bool isLinkOrJunction =
+            !canonical.isEmpty() && canonical != fi.absoluteFilePath();
+        if (!insideRoot ||
+            ((systemDirNames().contains(fi.fileName().toLower()) ||
+              isLinkOrJunction) &&
+             isSystemPath(canonical))) {
           continue;
         }
         const QString path = fi.absoluteFilePath();
         if (fi.isSymLink()) {
-          if (canonical.isEmpty())
-            continue;
           if (visitedSymlinks.contains(canonical))
             continue;
           visitedSymlinks.insert(canonical);
@@ -116,7 +149,8 @@ bool collectImages(const QString &startDir, QStringList &out,
           continue;
         pending.push({path, depth + 1});
       } else if (fi.isFile() && isSupportedImage(fi.fileName())) {
-        out.append(fi.absoluteFilePath());
+        if (insideRoot)
+          out.append(fi.absoluteFilePath());
       }
     }
   }
@@ -129,6 +163,12 @@ QString resolveRoot(const QString &rootDir)
 {
   const QString canonical = QFileInfo(rootDir).canonicalFilePath();
   return canonical.isEmpty() ? QDir(rootDir).absolutePath() : canonical;
+}
+
+bool isPathWithinRoot(const QString &rootDir, const QString &path)
+{
+  return isWithinCanonicalRoot(QFileInfo(rootDir).canonicalFilePath(),
+                               QFileInfo(path).canonicalFilePath());
 }
 
 QString defaultIndexPath(const QString &rootDir) {
@@ -305,14 +345,10 @@ bool ImageIndex::load(const QString &filePath) {
   }
 
   const QDir root(loadedRoot);
+  const QString canonicalRoot = QFileInfo(loadedRoot).canonicalFilePath();
   QString rootPrefix = QDir::cleanPath(root.absolutePath());
   if (!rootPrefix.endsWith(QLatin1Char('/')))
     rootPrefix += QLatin1Char('/');
-#ifdef Q_OS_WIN
-  const Qt::CaseSensitivity cs = Qt::CaseInsensitive;
-#else
-  const Qt::CaseSensitivity cs = Qt::CaseSensitive;
-#endif
   const auto relPathIsSafe = [&](const QString &relPath) {
     if (relPath.isEmpty() || QDir::isAbsolutePath(relPath))
       return false;
@@ -322,7 +358,13 @@ bool ImageIndex::load(const QString &filePath) {
         return false;
     }
     const QString abs = QDir::cleanPath(root.absoluteFilePath(normal));
-    return abs.startsWith(rootPrefix, cs) && abs != rootPrefix;
+    if (!abs.startsWith(rootPrefix, pathCaseSensitivity()) || abs == rootPrefix)
+      return false;
+    // A deleted file is harmless (search skips it), but a symlink resolving
+    // outside the library must be rejected even if its relPath looks safe.
+    const QString canonical = QFileInfo(abs).canonicalFilePath();
+    return canonical.isEmpty() ||
+           isWithinCanonicalRoot(canonicalRoot, canonical);
   };
 
   std::vector<IndexEntry> loaded;
@@ -443,7 +485,10 @@ std::vector<SearchResult> ImageIndex::search(const Features &query,
     r.absPath = root.absoluteFilePath(e.relPath);
     r.exact = ranked[k].exact;
 
-    if (!QFile::exists(r.absPath)) {
+    // Check the resolved target too: a file can be replaced with a symlink
+    // after indexing, or a crafted cache can contain a symlinked relPath.
+    const QString canonical = QFileInfo(r.absPath).canonicalFilePath();
+    if (canonical.isEmpty() || !isWithinCanonicalRoot(root_, canonical)) {
       ++done;
       continue;
     }

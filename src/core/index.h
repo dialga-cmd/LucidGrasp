@@ -66,6 +66,11 @@ private:
 // Canonical form of a library root, or its absolute path when it does not exist.
 QString resolveRoot(const QString &rootDir);
 
+// True when `path` resolves (following symlinks) to a location inside the
+// canonical `rootDir`. Used to keep scans, cached entries, and file actions
+// from escaping the library through a symlink.
+bool isPathWithinRoot(const QString &rootDir, const QString &path);
+
 QString defaultIndexPath(const QString &rootDir);
 
 QString legacyIndexPath(const QString &rootDir);
