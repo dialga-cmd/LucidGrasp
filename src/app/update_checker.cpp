@@ -122,8 +122,28 @@ bool parseLatestRelease(const QByteArray& json, ReleaseInfo* out)
         return false;
 
     const QString url = o.value(QLatin1String("html_url")).toString().trimmed();
-    if (url.isEmpty())
+    const QUrl parsed(url);
+    const QString expectedPrefix =
+        QStringLiteral("/" LUCIDGRASP_REPO "/releases/");
+    // Only accept a release link for this repository on github.com; a spoofed
+    // payload must never hand an arbitrary or file: URL to the desktop opener.
+    bool hasDotDot = false;
+    const QString path = parsed.path();
+    for (const QString& part : path.split(QLatin1Char('/'))) {
+        if (part == QLatin1String("..")) {
+            hasDotDot = true;
+            break;
+        }
+    }
+    if (url.isEmpty() || parsed.scheme() != QLatin1String("https") ||
+        parsed.port() != -1 || !parsed.userName().isEmpty() ||
+        !parsed.password().isEmpty() || !parsed.fragment().isEmpty() ||
+        hasDotDot ||
+        (parsed.host() != QLatin1String("github.com") &&
+         parsed.host() != QLatin1String("www.github.com")) ||
+        !path.startsWith(expectedPrefix, Qt::CaseInsensitive)) {
         return false;
+    }
 
     if (out) {
         ReleaseInfo info;
@@ -151,6 +171,7 @@ bool UpdateSettings::isDisabled() const
 void UpdateSettings::setDisabled(bool disabled)
 {
     store_.setValue(QStringLiteral("updates/disabled"), disabled);
+    store_.sync();
 }
 
 QString UpdateSettings::ignoredVersion() const
@@ -162,6 +183,7 @@ void UpdateSettings::setIgnoredVersion(const QString& tag)
 {
     store_.setValue(QStringLiteral("updates/ignoredVersion"),
                     normaliseVersion(tag));
+    store_.sync();
 }
 
 UpdateChecker::UpdateChecker(QObject* parent)

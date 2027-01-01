@@ -476,6 +476,11 @@ int runSelfTest()
             R"({"tag_name":"v1.2.0"})",
             R"({"tag_name":"v1.2.0","html_url":"https://x/","draft":true})",
             R"({"tag_name":"v1.2.0","html_url":"https://x/","prerelease":true})",
+            R"({"tag_name":"v1.2.0","html_url":"file:///etc/passwd"})",
+            R"({"tag_name":"v1.2.0","html_url":"https://evil.example/dialga-cmd/LucidGrasp/releases/tag/v1.2.0"})",
+            R"({"tag_name":"v1.2.0","html_url":"https://github.com.evil.example/dialga-cmd/LucidGrasp/releases/tag/v1.2.0"})",
+            R"({"tag_name":"v1.2.0","html_url":"https://user@github.com/dialga-cmd/LucidGrasp/releases/tag/v1.2.0"})",
+            R"({"tag_name":"v1.2.0","html_url":"https://github.com/dialga-cmd/LucidGrasp/releases/../../evil"})",
         };
 
         int rejected = 0;
