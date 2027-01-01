@@ -207,15 +207,25 @@ struct HttpOutcome {
     QByteArray body;
     int status = 0;
     bool timedOut = false;
+    bool cancelled = false;
     QString error;
 };
 
-// One synchronous request with a hard wall-clock deadline. `setTransferTimeout`
-// only bounds the transfer, not a connection that opens and then stalls, so a
-// QTimer guarantees the scan always moves on.
+// Runs one synchronous request with a hard wall-clock deadline, aborting the
+// active reply promptly when `cancel` turns true so Stop and app shutdown do
+// not wait out the full timeout. `setTransferTimeout` only bounds the transfer,
+// not a connection that opens and then stalls, so a QTimer guarantees the scan
+// always moves on.
 HttpOutcome performRequest(QNetworkAccessManager& net, QNetworkRequest request,
-                           const QByteArray& body, bool forcePost = false)
+                           const QByteArray& body, bool forcePost = false,
+                           const std::function<bool()>& cancel = nullptr)
 {
+    HttpOutcome outcome;
+    if (cancel && cancel()) {
+        outcome.cancelled = true;
+        return outcome;
+    }
+
     request.setHeader(QNetworkRequest::UserAgentHeader, agentString());
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::NoLessSafeRedirectPolicy);
@@ -225,11 +235,23 @@ HttpOutcome performRequest(QNetworkAccessManager& net, QNetworkRequest request,
     QTimer deadline;
     deadline.setSingleShot(true);
     bool timedOut = false;
+    bool cancelled = false;
     QObject::connect(&deadline, &QTimer::timeout, &loop, [&] {
         timedOut = true;
         loop.quit();
     });
+    QTimer cancelPoll;
+    if (cancel) {
+        cancelPoll.setInterval(50);
+        QObject::connect(&cancelPoll, &QTimer::timeout, &loop, [&] {
+            if (cancel()) {
+                cancelled = true;
+                loop.quit();
+            }
+        });
+    }
     deadline.start(kTimeoutMs);
+    cancelPoll.start();
 
     QNetworkReply* reply = (body.isEmpty() && !forcePost)
                                ? net.get(request)
@@ -238,10 +260,11 @@ HttpOutcome performRequest(QNetworkAccessManager& net, QNetworkRequest request,
                      [&loop] { loop.quit(); });
     loop.exec();
     deadline.stop();
+    cancelPoll.stop();
 
-    HttpOutcome outcome;
     outcome.timedOut = timedOut;
-    if (timedOut && reply->isRunning())
+    outcome.cancelled = cancelled;
+    if ((timedOut || cancelled) && reply->isRunning())
         reply->abort();
     outcome.body = reply->readAll();
     outcome.status =
@@ -253,9 +276,14 @@ HttpOutcome performRequest(QNetworkAccessManager& net, QNetworkRequest request,
 }
 
 // Downloads a thumbnail. Returns empty bytes on an invalid URL, a network
-// error, or the deadline; a missing thumbnail must never fail the scan.
-QByteArray fetchBytes(QNetworkAccessManager& net, const QString& url)
+// error, cancellation, or the deadline; a missing thumbnail must never fail
+// the scan.
+QByteArray fetchBytes(QNetworkAccessManager& net, const QString& url,
+                      const std::function<bool()>& cancel = nullptr)
 {
+    if (cancel && cancel())
+        return QByteArray();
+
     const QUrl target(url);
     if (url.isEmpty() || !target.isValid())
         return QByteArray();
@@ -270,21 +298,35 @@ QByteArray fetchBytes(QNetworkAccessManager& net, const QString& url)
     QTimer deadline;
     deadline.setSingleShot(true);
     bool timedOut = false;
+    bool cancelled = false;
     QObject::connect(&deadline, &QTimer::timeout, &loop, [&] {
         timedOut = true;
         loop.quit();
     });
+    QTimer cancelPoll;
+    if (cancel) {
+        cancelPoll.setInterval(50);
+        QObject::connect(&cancelPoll, &QTimer::timeout, &loop, [&] {
+            if (cancel()) {
+                cancelled = true;
+                loop.quit();
+            }
+        });
+    }
     deadline.start(kThumbnailTimeoutMs);
+    cancelPoll.start();
 
     QNetworkReply* reply = net.get(request);
     QObject::connect(reply, &QNetworkReply::finished, &loop,
                      [&loop] { loop.quit(); });
     loop.exec();
     deadline.stop();
+    cancelPoll.stop();
 
-    if (timedOut && reply->isRunning())
+    if ((timedOut || cancelled) && reply->isRunning())
         reply->abort();
-    const bool ok = reply->error() == QNetworkReply::NoError;
+    const bool ok = !cancelled && !timedOut &&
+                    reply->error() == QNetworkReply::NoError;
     const QByteArray bytes = ok ? reply->readAll() : QByteArray();
     reply->deleteLater();
     return bytes;
@@ -578,7 +620,9 @@ std::vector<SurfaceResult> SurfaceScan::search(
                     QStringLiteral("multipart/form-data; boundary=") + boundary);
 
                 const HttpOutcome upload =
-                    performRequest(net, uploadRequest, multipart, true);
+                    performRequest(net, uploadRequest, multipart, true, cancel);
+                if (upload.cancelled)
+                    return;
                 if (upload.timedOut) {
                     fail(QStringLiteral("timed out uploading the image"));
                     return;
@@ -611,8 +655,10 @@ std::vector<SurfaceResult> SurfaceScan::search(
                 query.addQueryItem(QStringLiteral("api_key"), key);
                 searchUrl.setQuery(query);
 
-                const HttpOutcome search =
-                    performRequest(net, QNetworkRequest(searchUrl), QByteArray());
+                const HttpOutcome search = performRequest(
+                    net, QNetworkRequest(searchUrl), QByteArray(), false, cancel);
+                if (search.cancelled)
+                    return;
                 if (search.timedOut) {
                     fail(QStringLiteral("timed out"));
                     return;
@@ -671,7 +717,9 @@ std::vector<SurfaceResult> SurfaceScan::search(
                                       boundary);
 
                 const HttpOutcome outcome =
-                    performRequest(net, request, multipart, true);
+                    performRequest(net, request, multipart, true, cancel);
+                if (outcome.cancelled)
+                    return;
                 if (outcome.timedOut) {
                     fail(QStringLiteral("timed out"));
                     return;
@@ -709,7 +757,10 @@ std::vector<SurfaceResult> SurfaceScan::search(
                 request.setHeader(QNetworkRequest::ContentTypeHeader,
                                   QStringLiteral("image/png"));
 
-                const HttpOutcome outcome = performRequest(net, request, bytes);
+                const HttpOutcome outcome =
+                    performRequest(net, request, bytes, false, cancel);
+                if (outcome.cancelled)
+                    return;
                 if (outcome.timedOut) {
                     fail(QStringLiteral("timed out"));
                     return;
@@ -769,7 +820,9 @@ std::vector<SurfaceResult> SurfaceScan::search(
             if (!result.error.isEmpty() || result.thumbnail.isEmpty() ||
                 !result.thumbnailData.isEmpty())
                 continue;
-            const QByteArray raw = fetchBytes(net, result.thumbnail);
+            const QByteArray raw = fetchBytes(net, result.thumbnail, cancel);
+            if (cancel && cancel())
+                break;
             if (!raw.isEmpty())
                 result.fullImage = raw;
             result.thumbnailData = thumbnailFromBytes(raw);

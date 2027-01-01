@@ -1385,14 +1385,14 @@ void MainWindow::onSurfaceScanFinished(const QString& error) {
                                    : QStringLiteral("Search"));
   setBusy(false);
 
-  if (!error.isEmpty()) {
-    stats_->setText(QStringLiteral("Surface scan failed: %1").arg(error));
-    statusBar()->showMessage(QStringLiteral("Surface scan failed"), 4000);
-    return;
-  }
   if (wasCancelled) {
     stats_->setText(QStringLiteral("Surface scan cancelled."));
     statusBar()->showMessage(QStringLiteral("Surface scan cancelled"), 4000);
+    return;
+  }
+  if (!error.isEmpty()) {
+    stats_->setText(QStringLiteral("Surface scan failed: %1").arg(error));
+    statusBar()->showMessage(QStringLiteral("Surface scan failed"), 4000);
     return;
   }
 
