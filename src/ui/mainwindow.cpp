@@ -1256,6 +1256,8 @@ void MainWindow::startSurfaceScan() {
             QMetaObject::invokeMethod(
                 this,
                 [this, done, total, current] {
+                  if (!searching_)
+                    return;
                   stats_->setText(
                       QStringLiteral("Searching the web… %1 of %2 — %3")
                           .arg(done)
@@ -1290,6 +1292,8 @@ void MainWindow::startSurfaceScan() {
 
 void MainWindow::appendSurfaceBatch(
     const std::vector<app::SurfaceResult>& batch) {
+  if (!searching_)
+    return;
   for (const auto& r : batch) {
     // Build a card widget: image on top, source label middle, button bottom.
     auto *card = new QWidget;
@@ -1817,6 +1821,8 @@ void MainWindow::stopSearch() {
 }
 
 void MainWindow::onSearchProgress(int done, int total) {
+  if (!searching_)
+    return;
   if (total > 0) {
     const int pct = int(qint64(done) * 100 / total);
     progress_->setValue(pct);
@@ -2392,12 +2398,20 @@ QToolTip {
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent *event) {
+  if (indexing_ || searching_) {
+    event->ignore();
+    return;
+  }
   if (event->mimeData()->hasUrls()) {
     event->acceptProposedAction();
   }
 }
 
 void MainWindow::dropEvent(QDropEvent *event) {
+  if (indexing_ || searching_) {
+    event->ignore();
+    return;
+  }
   const QList<QUrl> urls = event->mimeData()->urls();
   if (urls.isEmpty())
     return;
